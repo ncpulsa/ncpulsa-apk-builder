@@ -1,5 +1,4 @@
 
-
 name: NcPulsa Debug APK Builder
 
 'on':
@@ -14,12 +13,20 @@ name: NcPulsa Debug APK Builder
 permissions:
   contents: write
 
+concurrency:
+  group: ncpulsa-apk-builder
+  cancel-in-progress: false
+
 jobs:
   build:
-    name: Build and verify APK
+    name: Build NcPulsa APK
     runs-on: ubuntu-latest
+    timeout-minutes: 45
 
     steps:
+      - name: Checkout builder repository
+        uses: actions/checkout@v4
+
       - name: Checkout private NcPulsa source
         uses: actions/checkout@v4
         with:
@@ -29,97 +36,139 @@ jobs:
           path: source
 
       - name: Record source commit
-        id: source
+        working-directory: source
         run: |
-          SHA=$(git -C source rev-parse HEAD)
-          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
-          echo "Source commit: $SHA"
+          echo "SOURCE_SHA=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+          echo "Source commit: $(git rev-parse HEAD)"
+          echo "Source ref: ${{ inputs.source_ref }}"
 
       - name: Read build rules
+        working-directory: source
         run: |
-          cat source/NC_PULSA_BUILD_RULES.md
-          cat source/docs/ANDROID_APK_BUILD_RULES.md
+          echo "=== NC_PULSA_BUILD_RULES.md ==="
+          if [ -f NC_PULSA_BUILD_RULES.md ]; then
+            cat NC_PULSA_BUILD_RULES.md
+          else
+            echo "ERROR: NC_PULSA_BUILD_RULES.md tidak ditemukan"
+            exit 1
+          fi
 
-      - name: Read app version
-        id: version
-        shell: bash
+          echo "=== ANDROID APK BUILD RULES ==="
+          if [ -f docs/ANDROID_APK_BUILD_RULES.md ]; then
+            cat docs/ANDROID_APK_BUILD_RULES.md
+          fi
+
+      - name: Read application version
+        working-directory: source
         run: |
-          FILE="source/android-member/app/build.gradle.kts"
+          GRADLE_FILE="android-member/app/build.gradle.kts"
 
-          VERSION_NAME=$(grep -E '^[[:space:]]*versionName[[:space:]]*=' "$FILE" | sed -E 's/.*"([^"]+)".*/\1/')
-          VERSION_CODE=$(grep -E '^[[:space:]]*versionCode[[:space:]]*=' "$FILE" | sed -E 's/.*=[[:space:]]*([0-9]+).*/\1/')
+          if [ ! -f "$GRADLE_FILE" ]; then
+            echo "ERROR: $GRADLE_FILE tidak ditemukan"
+            exit 1
+          fi
 
-          test -n "$VERSION_NAME"
-          test -n "$VERSION_CODE"
+          VERSION_NAME=$(grep -E 'versionName[[:space:]]*=' "$GRADLE_FILE" | head -1 | sed -E 's/.*versionName[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/')
+          VERSION_CODE=$(grep -E 'versionCode[[:space:]]*=' "$GRADLE_FILE" | head -1 | sed -E 's/.*versionCode[[:space:]]*=[[:space:]]*([0-9]+).*/\1/')
 
-          echo "name=$VERSION_NAME" >> "$GITHUB_OUTPUT"
-          echo "code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
+          if [ -z "$VERSION_NAME" ] || [ -z "$VERSION_CODE" ]; then
+            echo "ERROR: Version aplikasi tidak dapat dibaca"
+            exit 1
+          fi
 
-          echo "Version: $VERSION_NAME ($VERSION_CODE)"
+          echo "VERSION_NAME=$VERSION_NAME" >> "$GITHUB_ENV"
+          echo "VERSION_CODE=$VERSION_CODE" >> "$GITHUB_ENV"
 
-      - name: Setup Java 17
+          echo "Version Name: $VERSION_NAME"
+          echo "Version Code: $VERSION_CODE"
+
+      - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "17"
+          cache: gradle
 
-      - name: Setup Android SDK
+      - name: Set up Android SDK
         uses: android-actions/setup-android@v3
         with:
-    packages: |
-      platform-tools
-      platforms;android-35
-      build-tools;35.0.0
+          packages: |
+            platform-tools
+            platforms;android-35
+            build-tools;35.0.0
 
-      - name: Install Android SDK packages
-        run: |
-          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
-
-      - name: Setup Gradle
+      - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.9"
 
+      - name: Verify Android SDK
+        run: |
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          sdkmanager --list_installed
+          adb version
+          ls "$ANDROID_HOME/build-tools/35.0.0"
+
       - name: Build Debug APK
         working-directory: source/android-member
-        run: gradle :app:assembleDebug --no-daemon
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:assembleDebug --no-daemon
 
       - name: Verify APK
-        id: verify
-        shell: bash
+        working-directory: source
         run: |
-          APK="source/android-member/app/build/outputs/apk/debug/app-debug.apk"
+          APK="android-member/app/build/outputs/apk/debug/app-debug.apk"
           AAPT="$ANDROID_HOME/build-tools/35.0.0/aapt"
 
-          test -f "$APK"
+          if [ ! -f "$APK" ]; then
+            echo "ERROR: APK tidak ditemukan"
+            exit 1
+          fi
 
-          BADGING=$("$AAPT" dump badging "$APK")
+          "$AAPT" dump badging "$APK" > apk-info.txt
 
-          echo "$BADGING"
+          grep "package: name='id.ncpulsa.member'" apk-info.txt
+          grep "versionCode='$VERSION_CODE'" apk-info.txt
+          grep "versionName='$VERSION_NAME'" apk-info.txt
 
-          echo "$BADGING" | grep -F "package: name='id.ncpulsa.member'"
-          echo "$BADGING" | grep -F "versionCode='${{ steps.version.outputs.code }}'"
-          echo "$BADGING" | grep -F "versionName='${{ steps.version.outputs.name }}'"
+          mkdir -p release
+          cp "$APK" "release/NcPulsa-v${VERSION_NAME}-${VERSION_CODE}-debug.apk"
 
-          mkdir -p output
-          cp "$APK" "output/NcPulsa-v${{ steps.version.outputs.name }}-${{ steps.version.outputs.code }}.apk"
-
-          sha256sum output/*.apk
+          sha256sum "release/NcPulsa-v${VERSION_NAME}-${VERSION_CODE}-debug.apk"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: NcPulsa-v${{ steps.version.outputs.name }}-${{ steps.version.outputs.code }}-${{ steps.source.outputs.sha }}
-          path: output/*.apk
+          name: NcPulsa-v${{ env.VERSION_NAME }}-${{ env.VERSION_CODE }}-debug
+          path: source/release/*.apk
           if-no-files-found: error
           retention-days: 30
 
-      - name: Publish direct APK download
+      - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="debug-v${{ steps.version.outputs.name }}-${{ steps.version.outputs.code }}-${GITHUB_RUN_NUMBER}"
+          TAG="ncpulsa-v${VERSION_NAME}-${VERSION_CODE}-debug"
 
-          gh release create "$TAG" output/*.apk \
-            --title "NcPulsa Debug v${{ steps.version.outputs.name }} (${{ steps.version.outputs.code }})" \
-            --notes "Debug APK NcPulsa. Source commit: ${{ steps.source.outputs.sha }}. Build run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          gh release create "$TAG" \
+            "source/release/NcPulsa-v${VERSION_NAME}-${VERSION_CODE}-debug.apk" \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "NcPulsa v${VERSION_NAME} (${VERSION_CODE}) Debug APK" \
+            --notes "Source commit: ${SOURCE_SHA}
+          Source ref: ${{ inputs.source_ref }}
+          Package: id.ncpulsa.member
+          Build type: Debug"
+
+      - name: Build summary
+        if: always()
+        run: |
+          {
+            echo "## NcPulsa APK Build"
+            echo ""
+            echo "- Source: Ro0TN3T/ncpulsa-admin-panel"
+            echo "- Commit: ${SOURCE_SHA:-unknown}"
+            echo "- Version: ${VERSION_NAME:-unknown}"
+            echo "- Version Code: ${VERSION_CODE:-unknown}"
+            echo "- Build: Debug"
+          } >> "$GITHUB_STEP_SUMMARY"
