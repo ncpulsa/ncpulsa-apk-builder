@@ -2,7 +2,7 @@
 
 name: NcPulsa Debug APK Builder
 
-on:
+'on':
   workflow_dispatch:
     inputs:
       source_ref:
