@@ -21,7 +21,7 @@ jobs:
   build:
     name: Build NcPulsa APK
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
 
     steps:
       - name: Checkout builder repository
@@ -38,6 +38,7 @@ jobs:
       - name: Record source commit
         working-directory: source
         run: |
+          set -e
           echo "SOURCE_SHA=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
           echo "Source commit: $(git rev-parse HEAD)"
           echo "Source ref: ${{ inputs.source_ref }}"
@@ -45,22 +46,22 @@ jobs:
       - name: Read build rules
         working-directory: source
         run: |
-          echo "=== NC_PULSA_BUILD_RULES.md ==="
+          set -e
 
-          if [ -f NC_PULSA_BUILD_RULES.md ]; then
-            cat NC_PULSA_BUILD_RULES.md
-          else
+          if [ ! -f NC_PULSA_BUILD_RULES.md ]; then
             echo "ERROR: NC_PULSA_BUILD_RULES.md tidak ditemukan"
             exit 1
           fi
 
-          echo "=== ANDROID APK BUILD RULES ==="
+          echo "=== NC_PULSA_BUILD_RULES.md ==="
+          cat NC_PULSA_BUILD_RULES.md
 
           if [ -f docs/ANDROID_APK_BUILD_RULES.md ]; then
+            echo "=== ANDROID APK BUILD RULES ==="
             cat docs/ANDROID_APK_BUILD_RULES.md
           fi
 
-      - name: Read application version
+      - name: Locate Android project and version
         working-directory: source
         run: |
           set -e
@@ -68,7 +69,8 @@ jobs:
           GRADLE_FILE="android-member/app/build.gradle.kts"
 
           if [ ! -f "$GRADLE_FILE" ]; then
-            echo "ERROR: File Gradle tidak ditemukan"
+            echo "ERROR: File konfigurasi aplikasi tidak ditemukan"
+            find . -maxdepth 5 -name build.gradle.kts
             exit 1
           fi
 
@@ -76,7 +78,7 @@ jobs:
           VERSION_CODE=$(grep -E 'versionCode[[:space:]]*=' "$GRADLE_FILE" | head -1 | sed -E 's/.*versionCode[[:space:]]*=[[:space:]]*([0-9]+).*/\1/')
 
           if [ -z "$VERSION_NAME" ] || [ -z "$VERSION_CODE" ]; then
-            echo "ERROR: Versi aplikasi tidak dapat dibaca"
+            echo "ERROR: Version aplikasi tidak dapat dibaca"
             exit 1
           fi
 
@@ -108,30 +110,23 @@ jobs:
           echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
           echo "$SDK/platform-tools" >> "$GITHUB_PATH"
 
-          SDKMANAGER="$SDK/cmdline-tools/16.0/bin/sdkmanager"
+          SDKMANAGER=$(find "$SDK/cmdline-tools" -type f -name sdkmanager 2>/dev/null | head -1)
 
-          if [ ! -x "$SDKMANAGER" ]; then
-            SDKMANAGER=$(find "$SDK/cmdline-tools" -type f -name sdkmanager 2>/dev/null | head -1)
-          fi
-
-          if [ -z "$SDKMANAGER" ] || [ ! -x "$SDKMANAGER" ]; then
+          if [ -z "$SDKMANAGER" ]; then
             echo "ERROR: sdkmanager tidak ditemukan"
-            find "$SDK" -maxdepth 4 -type f -name sdkmanager || true
             exit 1
           fi
 
           echo "SDKMANAGER=$SDKMANAGER" >> "$GITHUB_ENV"
-          echo "SDK Manager ditemukan: $SDKMANAGER"
+          echo "SDK Manager: $SDKMANAGER"
 
       - name: Accept Android SDK licenses
         run: |
-          set -e
           yes | "$SDKMANAGER" --licenses || true
 
       - name: Install Android SDK packages
         run: |
           set -e
-
           "$SDKMANAGER" "platform-tools"
           "$SDKMANAGER" "platforms;android-35"
           "$SDKMANAGER" "build-tools;35.0.0"
@@ -139,24 +134,45 @@ jobs:
       - name: Verify Android SDK
         run: |
           set -e
-
           adb version
           "$SDKMANAGER" --list_installed
-
           test -f "$ANDROID_HOME/build-tools/35.0.0/aapt"
           test -d "$ANDROID_HOME/platforms/android-35"
-
-          echo "Android SDK siap digunakan"
+          echo "Android SDK siap"
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Build Debug APK
-        working-directory: source/android-member
+      - name: Locate Gradle wrapper
+        working-directory: source
         run: |
           set -e
 
-          chmod +x gradlew
+          GRADLEW=$(find . -type f -name gradlew | head -1)
+
+          if [ -z "$GRADLEW" ]; then
+            echo "ERROR: gradlew tidak ditemukan"
+            echo "Struktur folder source:"
+            find . -maxdepth 5 -type f | head -250
+            exit 1
+          fi
+
+          GRADLE_DIR=$(dirname "$GRADLEW")
+          GRADLE_DIR=$(realpath "$GRADLE_DIR")
+
+          echo "GRADLE_DIR=$GRADLE_DIR" >> "$GITHUB_ENV"
+          echo "Gradle wrapper ditemukan: $GRADLEW"
+          echo "Folder Gradle: $GRADLE_DIR"
+
+      - name: Build Debug APK
+        working-directory: source
+        run: |
+          set -e
+
+          chmod +x "$GRADLE_DIR/gradlew"
+
+          cd "$GRADLE_DIR"
+
           ./gradlew :app:assembleDebug --no-daemon
 
       - name: Verify APK
@@ -164,11 +180,12 @@ jobs:
         run: |
           set -e
 
-          APK="android-member/app/build/outputs/apk/debug/app-debug.apk"
+          APK="$GRADLE_DIR/app/build/outputs/apk/debug/app-debug.apk"
           AAPT="$ANDROID_HOME/build-tools/35.0.0/aapt"
 
           if [ ! -f "$APK" ]; then
             echo "ERROR: APK tidak ditemukan"
+            find "$GRADLE_DIR" -path "*/build/outputs/apk/*.apk"
             exit 1
           fi
 
@@ -201,16 +218,14 @@ jobs:
           set -e
 
           TAG="ncpulsa-v${VERSION_NAME}-${VERSION_CODE}-debug"
+          APK="source/release/NcPulsa-v${VERSION_NAME}-${VERSION_CODE}-debug.apk"
 
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "Release $TAG sudah tersedia."
-            gh release upload "$TAG" \
-              "source/release/NcPulsa-v${VERSION_NAME}-${VERSION_CODE}-debug.apk" \
+            gh release upload "$TAG" "$APK" \
               --repo "$GITHUB_REPOSITORY" \
               --clobber
           else
-            gh release create "$TAG" \
-              "source/release/NcPulsa-v${VERSION_NAME}-${VERSION_CODE}-debug.apk" \
+            gh release create "$TAG" "$APK" \
               --repo "$GITHUB_REPOSITORY" \
               --title "NcPulsa v${VERSION_NAME} (${VERSION_CODE}) Debug APK" \
               --notes "Source commit: ${SOURCE_SHA}
