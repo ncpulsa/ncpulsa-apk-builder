@@ -1,17 +1,20 @@
 name: NcPulsa Release APK Builder
 
 'on':
+  push:
+    branches:
+      - release/ncpulsa-v0.6.23-146
   workflow_dispatch:
     inputs:
       source_ref:
         description: "Branch atau commit sumber yang akan dibangun"
         required: true
-        default: "fix/android-pln-token-print-auto-wrap-v0.6.9"
+        default: "947d1da11e7ce39899b14dd2b18adeed688aa6e8"
         type: string
       source_pr:
         description: "Nomor PR sumber yang sudah digabung ke main"
         required: true
-        default: "170"
+        default: "171"
         type: string
 
 permissions:
