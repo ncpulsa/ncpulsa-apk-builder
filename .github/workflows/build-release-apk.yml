@@ -67,13 +67,13 @@ jobs:
         run: |
           set -euo pipefail
           PR_JSON="$(gh api --paginate "repos/$SOURCE_REPO/commits/$SOURCE_SHA/pulls" -H "Accept: application/vnd.github+json")"
-          PR_NUMBER="$(printf '%s' "$PR_JSON" | jq -r '[.[] | select(.state=="open" and .base.ref=="main")][0].number // empty')"
-          test -n "$PR_NUMBER" || { echo "::error::Source SHA wajib berada pada PR terbuka menuju main"; exit 1; }
+          PR_NUMBER="$(printf '%s' "$PR_JSON" | jq -r '[.[] | select((.state=="open" or .merged==true) and .base.ref=="main")][0].number // empty')"
+          test -n "$PR_NUMBER" || { echo "::error::Source SHA wajib berada pada PR menuju main (terbuka atau sudah digabung)"; exit 1; }
           echo "SOURCE_PR=$PR_NUMBER" >> "$GITHUB_ENV"
           echo "Source PR: #$PR_NUMBER"
           PR_HEAD="$(gh api "repos/$SOURCE_REPO/pulls/$PR_NUMBER" --jq '.head.sha')"
           test "$PR_HEAD" = "$SOURCE_SHA" || { echo "::error::PR head SHA tidak sama dengan source SHA"; exit 1; }
-          echo "PR #$PR_NUMBER is open, targets main, and points to the exact source SHA."
+          echo "PR #$PR_NUMBER targets main and points to the exact source SHA (open or merged)."
           echo "Source-account checks are re-executed in this builder account below; no check is waived."
 
       - name: Check PR scope for prohibited production changes
