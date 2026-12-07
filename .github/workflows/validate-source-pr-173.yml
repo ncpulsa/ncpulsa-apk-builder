@@ -99,7 +99,7 @@ jobs:
         working-directory: source
         env:
           GITHUB_BASE_REF: main
-        run: python3 scripts/verify-android-baseline.py
+        run: GITHUB_BASE_REF=main python3 scripts/verify-android-baseline.py
 
       - name: Set up JDK 17 and Android SDK
         uses: actions/setup-java@v4
