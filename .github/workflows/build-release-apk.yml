@@ -284,7 +284,7 @@ jobs:
           name: NcPulsa-v${{ steps.app_version.outputs.version_name }}-${{ steps.app_version.outputs.version_code }}-${{ env.SOURCE_SHA }}-release
           path: source/release/*.apk
           if-no-files-found: error
-          retention-days: 30
+          retention-days: 3
 
       - name: Create immutable GitHub Release
         env:
@@ -310,7 +310,7 @@ jobs:
           APK SHA-256: $APK_SHA256"
           gh release create "$TAG" "$APK" --repo "$GITHUB_REPOSITORY" --title "NcPulsa v${VERSION_NAME} (${VERSION_CODE}) Release APK" --notes "$NOTES"
 
-      - name: Keep only the newest NcPulsa APK release and artifact
+      - name: Keep the newest 5 NcPulsa APK releases and clean old artifacts
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION_NAME: ${{ steps.app_version.outputs.version_name }}
@@ -318,32 +318,31 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          KEEP_TAG="ncpulsa-v${VERSION_NAME}-${VERSION_CODE}-release"
-          echo "Keeping only verified latest APK release: $KEEP_TAG"
+          echo "Keeping the 5 newest NcPulsa APK releases."
 
-          gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
-            --jq '.[] | select(.tag_name | startswith("ncpulsa-v")) | [.id, .tag_name] | @tsv' |
-          while IFS=$'\t' read -r RELEASE_ID TAG_NAME; do
-            [ -n "$RELEASE_ID" ] || continue
-            if [ "$TAG_NAME" = "$KEEP_TAG" ]; then
-              continue
-            fi
-            echo "Deleting old NcPulsa release: $TAG_NAME ($RELEASE_ID)"
-            gh api --method DELETE "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID"
-            gh api --method DELETE "repos/$GITHUB_REPOSITORY/git/refs/tags/$TAG_NAME" || true
-          done
+          OLD_RELEASES="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq '.[] | select(.tag_name | startswith("ncpulsa-v")) | [.id, .tag_name, .created_at] | @tsv' \
+            | sort -k3,3r | tail -n +6)"
+          if [ -n "$OLD_RELEASES" ]; then
+            while IFS=$'\t' read -r RELEASE_ID TAG_NAME CREATED_AT; do
+              [ -n "$RELEASE_ID" ] || continue
+              echo "Deleting NcPulsa APK release older than the newest five: $TAG_NAME ($RELEASE_ID)"
+              gh api --method DELETE "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID"
+              gh api --method DELETE "repos/$GITHUB_REPOSITORY/git/refs/tags/$TAG_NAME" || true
+            done <<< "$OLD_RELEASES"
+          fi
 
           gh api --paginate "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" \
             --jq '.artifacts[] | select(.expired == false) | [.id, .name] | @tsv' |
           while IFS=$'\t' read -r ARTIFACT_ID ARTIFACT_NAME; do
             [ -n "$ARTIFACT_ID" ] || continue
             if [[ "$ARTIFACT_NAME" == NcPulsa-v* ]] && [[ ! "$ARTIFACT_NAME" == "NcPulsa-v${VERSION_NAME}-${VERSION_CODE}-"*-release ]]; then
-              echo "Deleting old NcPulsa workflow artifact: $ARTIFACT_NAME ($ARTIFACT_ID)"
+              echo "Deleting superseded NcPulsa workflow artifact: $ARTIFACT_NAME ($ARTIFACT_ID)"
               gh api --method DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID"
             fi
           done
 
-          echo "Latest NcPulsa APK release and its matching artifact are retained."
+          echo "The newest five APK releases are retained; temporary APK artifacts expire after 3 days."
 
       - name: Build and policy summary
         if: always()
