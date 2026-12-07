@@ -1,0 +1,54 @@
+name: NcPulsa APK Release and Artifact Cleanup
+
+on:
+  schedule:
+    - cron: "37 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  actions: write
+  contents: write
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Keep newest 5 NcPulsa APK releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          OLD_RELEASES="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq '.[] | select(.tag_name | startswith("ncpulsa-v")) | [.id, .tag_name, .created_at] | @tsv' \
+            | sort -k3,3r | tail -n +6)"
+          if [ -n "$OLD_RELEASES" ]; then
+            while IFS=$'\t' read -r RELEASE_ID TAG_NAME CREATED_AT; do
+              [ -n "$RELEASE_ID" ] || continue
+              echo "Deleting APK release outside newest five: $TAG_NAME ($RELEASE_ID)"
+              gh api --method DELETE "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID"
+              gh api --method DELETE "repos/$GITHUB_REPOSITORY/git/refs/tags/$TAG_NAME" || true
+            done <<< "$OLD_RELEASES"
+          else
+            echo "Five or fewer NcPulsa APK releases exist; nothing to delete."
+          fi
+
+      - name: Delete workflow artifacts older than 3 days
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          NOW="$(date -u +%s)"
+          CUTOFF="$((NOW - 3 * 24 * 60 * 60))"
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" \
+            --jq '.artifacts[] | select(.expired == false) | [.id, .created_at, .name] | @tsv' |
+          while IFS=$'\t' read -r ARTIFACT_ID CREATED_AT ARTIFACT_NAME; do
+            [ -n "$ARTIFACT_ID" ] || continue
+            CREATED="$(date -u -d "$CREATED_AT" +%s)"
+            if [ "$CREATED" -lt "$CUTOFF" ]; then
+              echo "Deleting artifact older than 3 days: $ARTIFACT_NAME ($ARTIFACT_ID)"
+              gh api --method DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID"
+            fi
+          done
+          echo "Release and artifact cleanup completed."
