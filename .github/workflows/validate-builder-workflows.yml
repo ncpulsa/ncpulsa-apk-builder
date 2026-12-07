@@ -1,0 +1,26 @@
+name: Validate NcPulsa Builder Workflows
+
+'on':
+  pull_request:
+    branches: [main]
+    paths:
+      - ".github/workflows/**"
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/**"
+
+permissions:
+  contents: read
+
+jobs:
+  actionlint:
+    name: Lint GitHub Actions workflow syntax
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout builder repository
+        uses: actions/checkout@v4
+      - name: Validate workflow files with actionlint
+        uses: reviewdog/action-actionlint@v1
+        with:
+          actionlint_flags: "-color"
