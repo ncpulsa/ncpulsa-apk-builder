@@ -4,9 +4,9 @@ name: NcPulsa Release APK Builder
   workflow_dispatch:
     inputs:
       source_ref:
-        description: "Branch atau commit PR sumber NcPulsa yang sudah lulus seluruh pemeriksaan"
+        description: "Branch atau commit pada PR sumber terbuka menuju main; pemeriksaan wajib dijalankan oleh builder"
         required: true
-        default: "main"
+        default: "fix/android-pln-token-print-auto-wrap-v0.6.9"
         type: string
 
 permissions:
