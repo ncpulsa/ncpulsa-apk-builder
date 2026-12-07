@@ -1,0 +1,59 @@
+name: NcPulsa APK Retention
+
+'on':
+  schedule:
+    - cron: '17 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: ncpulsa-apk-retention
+  cancel-in-progress: false
+
+jobs:
+  keep-latest-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Keep only the newest signed NcPulsa APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          RELEASES="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100")"
+          KEEP_TAG="$(printf '%s' "$RELEASES" | jq -r '
+            [.[] | select(.tag_name | test("^ncpulsa-v[0-9]+\\.[0-9]+\\.[0-9]+-[0-9]+-release$"))
+             | {tag: .tag_name, code: (.tag_name | capture("-(?<code>[0-9]+)-release$").code | tonumber)}]
+            | sort_by(.code) | last | .tag // empty
+          ')"
+          test -n "$KEEP_TAG" || { echo "No signed NcPulsa release found; nothing will be deleted."; exit 0; }
+          KEEP_VERSION="$(printf '%s' "$KEEP_TAG" | sed -E 's/^ncpulsa-v(.*)-[0-9]+-release$/\\1/')"
+          KEEP_CODE="$(printf '%s' "$KEEP_TAG" | sed -E 's/^.*-([0-9]+)-release$/\\1/')"
+          echo "Keeping newest signed APK: $KEEP_TAG"
+
+          printf '%s' "$RELEASES" | jq -r '
+            .[] | select(.tag_name | startswith("ncpulsa-v"))
+            | [.id, .tag_name] | @tsv
+          ' | while IFS=$'\\t' read -r RELEASE_ID TAG_NAME; do
+            [ -n "$RELEASE_ID" ] || continue
+            [ "$TAG_NAME" = "$KEEP_TAG" ] && continue
+            echo "Deleting old NcPulsa release: $TAG_NAME"
+            gh api --method DELETE "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID"
+            gh api --method DELETE "repos/$GITHUB_REPOSITORY/git/refs/tags/$TAG_NAME" || true
+          done
+
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" \
+            --jq '.artifacts[] | select(.expired == false) | [.id, .name] | @tsv' |
+          while IFS=$'\\t' read -r ARTIFACT_ID ARTIFACT_NAME; do
+            [ -n "$ARTIFACT_ID" ] || continue
+            if [[ "$ARTIFACT_NAME" == NcPulsa-v* ]] && [[ "$ARTIFACT_NAME" != "NcPulsa-v${KEEP_VERSION}-${KEEP_CODE}-"* ]]; then
+              echo "Deleting old NcPulsa artifact: $ARTIFACT_NAME"
+              gh api --method DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID"
+            fi
+          done
+
+          echo "Retention complete. Only the newest signed release and its artifact remain."
