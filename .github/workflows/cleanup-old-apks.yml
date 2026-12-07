@@ -2,7 +2,7 @@ name: NcPulsa APK Retention
 
 'on':
   schedule:
-    - cron: '17 * * * *'
+    - cron: '17 18 * * *'
   workflow_dispatch:
 
 permissions:
@@ -50,7 +50,7 @@ jobs:
             --jq '.artifacts[] | select(.expired == false) | [.id, .name] | @tsv' |
           while IFS=$'\\t' read -r ARTIFACT_ID ARTIFACT_NAME; do
             [ -n "$ARTIFACT_ID" ] || continue
-            if [[ "$ARTIFACT_NAME" == NcPulsa-v* ]] && [[ "$ARTIFACT_NAME" != "NcPulsa-v${KEEP_VERSION}-${KEEP_CODE}-"* ]]; then
+            if [[ "$ARTIFACT_NAME" == NcPulsa-v* ]] && [[ ! "$ARTIFACT_NAME" == "NcPulsa-v${KEEP_VERSION}-${KEEP_CODE}-"*-release ]]; then
               echo "Deleting old NcPulsa artifact: $ARTIFACT_NAME"
               gh api --method DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID"
             fi
