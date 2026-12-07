@@ -74,7 +74,8 @@ jobs:
           test "$PR_HEAD" = "$SOURCE_SHA" || { echo "::error::PR head SHA tidak sama dengan source SHA"; exit 1; }
           CHECKS="$(gh api "repos/$SOURCE_REPO/commits/$SOURCE_SHA/check-runs?per_page=100" -H "Accept: application/vnd.github+json")"
           TOTAL="$(printf '%s' "$CHECKS" | jq '.check_runs | length')"
-          FAILED="$(printf '%s' "$CHECKS" | jq '[.check_runs[] | select(.status!="completed" or .conclusion!="success")] | length')"
+          LATEST_CHECKS="$(printf '%s' "$CHECKS" | jq '[.check_runs | group_by(.name)[] | sort_by(.completed_at // .started_at // .created_at) | last]')"
+          FAILED="$(printf '%s' "$LATEST_CHECKS" | jq '[.[] | select(.status!="completed" or .conclusion!="success")] | length')"
           test "$TOTAL" -gt 0 || { echo "::error::Tidak ada check run untuk source SHA"; exit 1; }
           if [ "$FAILED" -ne 0 ]; then
             printf '%s' "$CHECKS" | jq -r '.check_runs[] | select(.status!="completed" or .conclusion!="success") | "(.name): (.status) / (.conclusion)"'
