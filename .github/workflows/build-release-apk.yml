@@ -9,12 +9,12 @@ name: NcPulsa Release APK Builder
       source_ref:
         description: "Branch atau commit sumber yang akan dibangun"
         required: true
-        default: "30e22a732153b1ed81516588adb09ae0a28d4bbf"
+        default: "ecddc750e9d6f43b816bfc922ccd6cbba60a5974"
         type: string
       source_pr:
         description: "Nomor PR sumber yang sudah digabung ke main"
         required: true
-        default: "175"
+        default: "176"
         type: string
 
 permissions:
@@ -41,7 +41,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: Ro0TN3T/ncpulsa-admin-panel
-          ref: ${{ inputs.source_ref || '30e22a732153b1ed81516588adb09ae0a28d4bbf' }}
+          ref: ${{ inputs.source_ref || 'ecddc750e9d6f43b816bfc922ccd6cbba60a5974' }}
           token: ${{ secrets.SOURCE_TOKEN }}
           path: source
           fetch-depth: 0
@@ -52,8 +52,8 @@ jobs:
           set -euo pipefail
           SOURCE_SHA="$(git rev-parse HEAD)"
           echo "SOURCE_SHA=$SOURCE_SHA" >> "$GITHUB_ENV"
-          echo "SOURCE_REF=${{ inputs.source_ref || '30e22a732153b1ed81516588adb09ae0a28d4bbf' }}" >> "$GITHUB_ENV"
-          echo "Source ref: ${{ inputs.source_ref || '30e22a732153b1ed81516588adb09ae0a28d4bbf' }}"
+          echo "SOURCE_REF=${{ inputs.source_ref || 'ecddc750e9d6f43b816bfc922ccd6cbba60a5974' }}" >> "$GITHUB_ENV"
+          echo "Source ref: ${{ inputs.source_ref || 'ecddc750e9d6f43b816bfc922ccd6cbba60a5974' }}"
           echo "Source SHA: $SOURCE_SHA"
 
       - name: Require and inspect mandatory policy documents
