@@ -108,7 +108,10 @@ jobs:
         working-directory: source
         env:
           GITHUB_BASE_REF: main
-        run: python3 scripts/verify-android-baseline.py
+        run: |
+          set -euo pipefail
+          git remote set-head origin main
+          python3 scripts/verify-android-baseline.py
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
