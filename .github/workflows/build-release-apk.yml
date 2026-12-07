@@ -73,7 +73,7 @@ jobs:
       - name: Require the exact merged source PR and SHA
         env:
           GH_TOKEN: ${{ secrets.SOURCE_TOKEN }}
-          REQUESTED_PR: ${{ inputs.source_pr || '175' }}
+          REQUESTED_PR: ${{ inputs.source_pr || '176' }}
         run: |
           set -euo pipefail
           [[ "$REQUESTED_PR" =~ ^[0-9]+$ ]] || { echo "::error::Nomor PR tidak valid"; exit 1; }
