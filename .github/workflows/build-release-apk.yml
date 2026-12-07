@@ -61,7 +61,7 @@ jobs:
           cat NC_PULSA_BUILD_RULES.md
           cat docs/ANDROID_APK_BUILD_RULES.md
 
-      - name: Require an open PR to main and successful checks for exact source SHA
+      - name: Require an open PR to main with exact source SHA
         env:
           GH_TOKEN: ${{ secrets.SOURCE_TOKEN }}
         run: |
@@ -74,7 +74,7 @@ jobs:
           PR_HEAD="$(gh api "repos/$SOURCE_REPO/pulls/$PR_NUMBER" --jq '.head.sha')"
           test "$PR_HEAD" = "$SOURCE_SHA" || { echo "::error::PR head SHA tidak sama dengan source SHA"; exit 1; }
           echo "PR #$PR_NUMBER is open, targets main, and points to the exact source SHA."
-          echo "Source-account checks are re-executed in this builder account below; no check is waived.
+          echo "Source-account checks are re-executed in this builder account below; no check is waived."
 
       - name: Check PR scope for prohibited production changes
         env:
