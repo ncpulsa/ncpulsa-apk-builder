@@ -78,7 +78,7 @@ jobs:
           FAILED="$(printf '%s' "$LATEST_CHECKS" | jq '[.[] | select(.status!="completed" or .conclusion!="success")] | length')"
           test "$TOTAL" -gt 0 || { echo "::error::Tidak ada check run untuk source SHA"; exit 1; }
           if [ "$FAILED" -ne 0 ]; then
-            printf '%s' "$CHECKS" | jq -r '.check_runs[] | select(.status!="completed" or .conclusion!="success") | "(.name): (.status) / (.conclusion)"'
+            printf '%s' "$LATEST_CHECKS" | jq -r '.[] | select(.status!="completed" or .conclusion!="success") | "\(.name): \(.status) / \(.conclusion)"'
             echo "::error::$FAILED check run belum sukses. Build dihentikan."
             exit 1
           fi
