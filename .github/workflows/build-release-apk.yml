@@ -35,6 +35,7 @@ jobs:
           ref: ${{ inputs.source_ref }}
           token: ${{ secrets.SOURCE_TOKEN }}
           path: source
+          fetch-depth: 0
 
       - name: Capture immutable source identity
         working-directory: source
@@ -72,17 +73,8 @@ jobs:
           echo "Source PR: #$PR_NUMBER"
           PR_HEAD="$(gh api "repos/$SOURCE_REPO/pulls/$PR_NUMBER" --jq '.head.sha')"
           test "$PR_HEAD" = "$SOURCE_SHA" || { echo "::error::PR head SHA tidak sama dengan source SHA"; exit 1; }
-          CHECKS="$(gh api "repos/$SOURCE_REPO/commits/$SOURCE_SHA/check-runs?per_page=100" -H "Accept: application/vnd.github+json")"
-          TOTAL="$(printf '%s' "$CHECKS" | jq '.check_runs | length')"
-          LATEST_CHECKS="$(printf '%s' "$CHECKS" | jq '[.check_runs | group_by(.name)[] | sort_by(.completed_at // .started_at // .created_at) | last]')"
-          FAILED="$(printf '%s' "$LATEST_CHECKS" | jq '[.[] | select(.status!="completed" or .conclusion!="success")] | length')"
-          test "$TOTAL" -gt 0 || { echo "::error::Tidak ada check run untuk source SHA"; exit 1; }
-          if [ "$FAILED" -ne 0 ]; then
-            printf '%s' "$LATEST_CHECKS" | jq -r '.[] | select(.status!="completed" or .conclusion!="success") | "\(.name): \(.status) / \(.conclusion)"'
-            echo "::error::$FAILED check run belum sukses. Build dihentikan."
-            exit 1
-          fi
-          echo "All $TOTAL check runs for exact SHA passed."
+          echo "PR #$PR_NUMBER is open, targets main, and points to the exact source SHA."
+          echo "Source-account checks are re-executed in this builder account below; no check is waived.
 
       - name: Check PR scope for prohibited production changes
         env:
@@ -122,6 +114,59 @@ jobs:
           echo "version_code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
           echo "version_name=$VERSION_NAME" >> "$GITHUB_OUTPUT"
           echo "Version: $VERSION_NAME ($VERSION_CODE); baseline=$BASELINE_CODE; highest GitHub release=$RELEASED_CODE"
+
+
+      - name: Set up Node.js for backend and dependency checks
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: source/package-lock.json
+
+      - name: Install locked workspace dependencies
+        working-directory: source
+        run: npm ci --ignore-scripts --no-fund --no-audit
+
+      - name: Run backend typecheck and tests
+        working-directory: source
+        run: |
+          set -euo pipefail
+          npm run typecheck --workspace backend
+          npm run test --workspace backend
+
+      - name: Run dependency security audit (fail closed)
+        working-directory: source
+        shell: bash
+        run: |
+          set -euo pipefail
+          audit_exit=0
+          npm audit --json > npm-audit-report.json || audit_exit=$?
+          node <<'NODE'
+          const fs = require('node:fs');
+          const report = JSON.parse(fs.readFileSync('npm-audit-report.json', 'utf8'));
+          if (!report.metadata?.vulnerabilities) {
+            console.error('Audit did not return vulnerability metadata.');
+            console.error(JSON.stringify(report.error || report, null, 2));
+            process.exit(1);
+          }
+          console.log('Dependency audit summary:');
+          console.log(JSON.stringify(report.metadata.vulnerabilities, null, 2));
+          for (const [name, item] of Object.entries(report.vulnerabilities || {})) {
+            console.log(\`- \${name}: severity=\${item.severity}; direct=\${item.isDirect}; range=\${item.range}; fixAvailable=\${JSON.stringify(item.fixAvailable)}\`);
+          }
+          NODE
+          if [ "$audit_exit" -ne 0 ]; then
+            echo "::error::npm audit menemukan kerentanan atau gagal menyelesaikan audit."
+            exit "$audit_exit"
+          fi
+
+      - name: Run approved Android baseline guard
+        working-directory: source
+        env:
+          GITHUB_BASE_REF: main
+        run: |
+          set -euo pipefail
+          python3 scripts/verify-android-baseline.py
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
