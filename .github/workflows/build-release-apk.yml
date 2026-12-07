@@ -172,9 +172,11 @@ jobs:
       - name: Run approved Android baseline guard
         working-directory: source
         env:
-          GITHUB_BASE_REF: main
+          BASE_BRANCH: main
         run: |
           set -euo pipefail
+          # GITHUB_* variables are reserved by Actions; the source guard needs an explicit fallback.
+          export GITHUB_BASE_REF="${GITHUB_BASE_REF:-${BASE_BRANCH:-main}}"
           python3 scripts/verify-android-baseline.py
 
       - name: Set up JDK 17
