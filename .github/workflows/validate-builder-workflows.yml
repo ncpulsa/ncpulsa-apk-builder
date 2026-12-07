@@ -5,6 +5,10 @@ name: Validate NcPulsa Builder Workflows
     branches: [main]
     paths:
       - ".github/workflows/**"
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/**"
 
 permissions:
   contents: read
