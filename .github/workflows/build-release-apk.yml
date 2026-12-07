@@ -367,7 +367,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 \t' read -r ARTIFACT_ID ARTIFACT_NAME; do
             [ -n "$ARTIFACT_ID" ] || continue
-            if [[ "$ARTIFACT_NAME" == NcPulsa-v* ]] && [[ "$ARTIFACT_NAME" != "NcPulsa-v${VERSION_NAME}-${VERSION_CODE}-"* ]]; then
+            if [[ "$ARTIFACT_NAME" == NcPulsa-v* ]] && [[ ! "$ARTIFACT_NAME" == "NcPulsa-v${VERSION_NAME}-${VERSION_CODE}-"*-release ]]; then
               echo "Deleting old NcPulsa workflow artifact: $ARTIFACT_NAME ($ARTIFACT_ID)"
               gh api --method DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID"
             fi
