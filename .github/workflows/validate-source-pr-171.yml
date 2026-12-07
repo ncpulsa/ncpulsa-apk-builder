@@ -111,6 +111,7 @@ jobs:
         run: |
           set -euo pipefail
           git remote set-head origin main
+          export GITHUB_BASE_REF=main
           python3 scripts/verify-android-baseline.py
 
       - name: Set up JDK 17
