@@ -108,12 +108,16 @@ jobs:
           test "$PACKAGE_COUNT" -eq 1 || { echo "::error::applicationId harus tepat id.ncpulsa.member"; exit 1; }
           BASELINE_CODE="$(jq -er '.version_code | numbers' android-member/BASELINE.json)"
           RELEASED_CODE="$(gh release list --repo "$SOURCE_REPO" --limit 1000 --json tagName --jq '[.[].tagName | capture("-(?<code>[0-9]+)-release$").code? | select(. != null) | tonumber] | max // 0')"
+          ARTIFACT_CODE="$(gh api --paginate "repos/$SOURCE_REPO/actions/artifacts?per_page=100" --jq '.artifacts[] | select(.expired == false) | .name' | grep -Eo 'code[0-9]+' | sed -E 's/code//' | sort -n | tail -1 || true)"
+          ARTIFACT_CODE="${ARTIFACT_CODE:-0}"
           FLOOR="$BASELINE_CODE"
-          if [ "$RELEASED_CODE" -gt "$FLOOR" ]; then FLOOR="$RELEASED_CODE"; fi
-          test "$VERSION_CODE" -gt "$FLOOR" || { echo "::error::versionCode $VERSION_CODE harus lebih tinggi dari baseline/rilis tertinggi $FLOOR"; exit 1; }
+          for CANDIDATE in "$RELEASED_CODE" "$ARTIFACT_CODE"; do
+            if [ "$CANDIDATE" -gt "$FLOOR" ]; then FLOOR="$CANDIDATE"; fi
+          done
+          test "$VERSION_CODE" -gt "$FLOOR" || { echo "::error::versionCode $VERSION_CODE harus lebih tinggi dari baseline, rilis, dan artifact tertinggi $FLOOR"; exit 1; }
           echo "version_code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
           echo "version_name=$VERSION_NAME" >> "$GITHUB_OUTPUT"
-          echo "Version: $VERSION_NAME ($VERSION_CODE); baseline=$BASELINE_CODE; highest GitHub release=$RELEASED_CODE"
+          echo "Version: $VERSION_NAME ($VERSION_CODE); baseline=$BASELINE_CODE; highest GitHub release=$RELEASED_CODE; highest artifact=$ARTIFACT_CODE"
 
 
       - name: Set up Node.js for backend and dependency checks
@@ -160,6 +164,11 @@ jobs:
             exit "$audit_exit"
           fi
 
+      - name: Set up Python for baseline guard
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+
       - name: Run approved Android baseline guard
         working-directory: source
         env:
@@ -190,7 +199,7 @@ jobs:
           set -euo pipefail
           gradle --version
           gradle tasks --all
-          gradle testDebugUnitTest lintDebug --no-build-cache --stacktrace
+          gradle testDebugUnitTest lintDebug assembleDebug --no-build-cache --stacktrace
 
       - name: Decode permanent release keystore
         env:
@@ -229,6 +238,8 @@ jobs:
         env:
           EXPECTED_VERSION_CODE: ${{ steps.app_version.outputs.version_code }}
           EXPECTED_VERSION_NAME: ${{ steps.app_version.outputs.version_name }}
+          EXPECTED_RELEASE_SHA1: d9d20236da3a5fa2f62fc2ae245ab52c66a45a45
+          EXPECTED_RELEASE_SHA256: 6650a490289cf7ef157c6a6247b2a713b31c24a8082ea24bbf3ce9ac1a7486da
         shell: bash
         run: |
           set -euo pipefail
@@ -239,7 +250,10 @@ jobs:
           "$AAPT" dump badging "$APK" | tee "$RUNNER_TEMP/ncpulsa-apk-badging.txt"
           grep -Fq "package: name='id.ncpulsa.member' versionCode='$EXPECTED_VERSION_CODE' versionName='$EXPECTED_VERSION_NAME'" "$RUNNER_TEMP/ncpulsa-apk-badging.txt"
           "$APKSIGNER" verify --verbose --print-certs "$APK" | tee "$RUNNER_TEMP/ncpulsa-signature.txt"
-          grep -Fq "Signer #1 certificate SHA-256 digest:" "$RUNNER_TEMP/ncpulsa-signature.txt"
+          ACTUAL_SHA1="$(awk -F': ' '/Signer #1 certificate SHA-1 digest:/ {print tolower($2); exit}' "$RUNNER_TEMP/ncpulsa-signature.txt")"
+          ACTUAL_SHA256="$(awk -F': ' '/Signer #1 certificate SHA-256 digest:/ {print tolower($2); exit}' "$RUNNER_TEMP/ncpulsa-signature.txt")"
+          test "$ACTUAL_SHA1" = "$EXPECTED_RELEASE_SHA1" || { echo "::error::Permanent release certificate SHA-1 mismatch"; exit 1; }
+          test "$ACTUAL_SHA256" = "$EXPECTED_RELEASE_SHA256" || { echo "::error::Permanent release certificate SHA-256 mismatch"; exit 1; }
           mkdir -p ../release
           SHORT_SHA="${SOURCE_SHA:0:12}"
           OUT="../release/NcPulsa-v${EXPECTED_VERSION_NAME}-${EXPECTED_VERSION_CODE}-${SHORT_SHA}-release.apk"
