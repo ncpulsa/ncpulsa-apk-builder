@@ -1,0 +1,174 @@
+name: NcPulsa Release APK Builder
+
+'on':
+  workflow_dispatch:
+    inputs:
+      source_ref:
+        description: "Branch, tag, atau commit source NcPulsa"
+        required: true
+        default: "main"
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ncpulsa-release-apk-builder
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build NcPulsa Signed Release APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout builder repository
+        uses: actions/checkout@v4
+
+      - name: Checkout private NcPulsa source
+        uses: actions/checkout@v4
+        with:
+          repository: Ro0TN3T/ncpulsa-admin-panel
+          ref: ${{ inputs.source_ref }}
+          token: ${{ secrets.SOURCE_TOKEN }}
+          path: source
+
+      - name: Record source commit
+        working-directory: source
+        run: |
+          set -euo pipefail
+          echo "SOURCE_SHA=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+          echo "Source commit: $(git rev-parse HEAD)"
+          echo "Source ref: ${{ inputs.source_ref }}"
+
+      - name: Read and display NcPulsa build rules
+        working-directory: source
+        run: |
+          set -euo pipefail
+          test -f NC_PULSA_BUILD_RULES.md || { echo "::error::NC_PULSA_BUILD_RULES.md tidak ditemukan"; exit 1; }
+          cat NC_PULSA_BUILD_RULES.md
+          if [ -f docs/ANDROID_APK_BUILD_RULES.md ]; then
+            cat docs/ANDROID_APK_BUILD_RULES.md
+          fi
+
+      - name: Read app version
+        id: app_version
+        working-directory: source/android-member
+        shell: bash
+        run: |
+          set -euo pipefail
+          FILE="app/build.gradle.kts"
+          test -f "$FILE"
+          VERSION_CODE="$(sed -nE 's/^[[:space:]]*versionCode[[:space:]]*=[[:space:]]*([0-9]+)[[:space:]]*$/\1/p' "$FILE" | head -1)"
+          VERSION_NAME="$(sed -nE 's/^[[:space:]]*versionName[[:space:]]*=[[:space:]]*"([^"]+)"[[:space:]]*$/\1/p' "$FILE" | head -1)"
+          test -n "$VERSION_CODE" && test -n "$VERSION_NAME"
+          echo "version_code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
+          echo "version_name=$VERSION_NAME" >> "$GITHUB_OUTPUT"
+          echo "Version: $VERSION_NAME ($VERSION_CODE)"
+
+      - name: Decode permanent release keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$KEYSTORE_BASE64" || { echo "::error::Secret RELEASE_KEYSTORE_BASE64 belum diatur"; exit 1; }
+          KEYSTORE_PATH="$RUNNER_TEMP/ncpulsa-release.jks"
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
+          test -s "$KEYSTORE_PATH" || { echo "::error::Keystore kosong atau Base64 tidak valid"; exit 1; }
+          chmod 600 "$KEYSTORE_PATH"
+          echo "RELEASE_STORE_FILE=$KEYSTORE_PATH" >> "$GITHUB_ENV"
+
+      - name: Validate signing secrets
+        env:
+          RELEASE_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          test -n "$RELEASE_KEYSTORE_PASSWORD" || { echo "::error::Secret RELEASE_KEYSTORE_PASSWORD belum diatur"; exit 1; }
+          test -n "$RELEASE_KEY_ALIAS" || { echo "::error::Secret RELEASE_KEY_ALIAS belum diatur"; exit 1; }
+          test -n "$RELEASE_KEY_PASSWORD" || { echo "::error::Secret RELEASE_KEY_PASSWORD belum diatur"; exit 1; }
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools build-tools;35.0.0
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Build signed Release APK
+        working-directory: source/android-member
+        env:
+          RELEASE_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: gradle clean assembleRelease --no-build-cache --stacktrace
+
+      - name: Verify signed APK
+        working-directory: source/android-member
+        env:
+          EXPECTED_VERSION_CODE: ${{ steps.app_version.outputs.version_code }}
+          EXPECTED_VERSION_NAME: ${{ steps.app_version.outputs.version_name }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK="app/build/outputs/apk/release/app-release.apk"
+          AAPT="$ANDROID_HOME/build-tools/35.0.0/aapt"
+          APKSIGNER="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          test -f "$APK" || { echo "::error::Release APK tidak ditemukan"; find app/build/outputs -type f -name '*.apk' || true; exit 1; }
+          "$AAPT" dump badging "$APK" | tee /tmp/ncpulsa-apk-badging.txt
+          grep -Fq "package: name='id.ncpulsa.member' versionCode='$EXPECTED_VERSION_CODE' versionName='$EXPECTED_VERSION_NAME'" /tmp/ncpulsa-apk-badging.txt
+          "$APKSIGNER" verify --verbose --print-certs "$APK"
+          mkdir -p ../release
+          cp "$APK" "../release/NcPulsa-v${EXPECTED_VERSION_NAME}-${EXPECTED_VERSION_CODE}-release.apk"
+          sha256sum "../release/NcPulsa-v${EXPECTED_VERSION_NAME}-${EXPECTED_VERSION_CODE}-release.apk"
+
+      - name: Upload Release APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: NcPulsa-v${{ steps.app_version.outputs.version_name }}-${{ steps.app_version.outputs.version_code }}-release
+          path: source/release/*.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION_NAME: ${{ steps.app_version.outputs.version_name }}
+          VERSION_CODE: ${{ steps.app_version.outputs.version_code }}
+        run: |
+          set -euo pipefail
+          TAG="ncpulsa-v${VERSION_NAME}-${VERSION_CODE}-release"
+          APK="source/release/NcPulsa-v${VERSION_NAME}-${VERSION_CODE}-release.apk"
+          NOTES="Source commit: ${SOURCE_SHA}
+          Source ref: ${{ inputs.source_ref }}
+          Package: id.ncpulsa.member
+          Build type: Release (signed with NcPulsa release keystore)"
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$APK" --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$TAG" "$APK" --repo "$GITHUB_REPOSITORY" --title "NcPulsa v${VERSION_NAME} (${VERSION_CODE}) Release APK" --notes "$NOTES"
+          fi
+
+      - name: Build summary
+        if: always()
+        run: |
+          {
+            echo "## NcPulsa Signed Release APK Build"
+            echo "- Source: Ro0TN3T/ncpulsa-admin-panel"
+            echo "- Commit: ${SOURCE_SHA:-unknown}"
+            echo "- Version: ${{ steps.app_version.outputs.version_name }}"
+            echo "- Version Code: ${{ steps.app_version.outputs.version_code }}"
+            echo "- Build: Signed Release"
+          } >> "$GITHUB_STEP_SUMMARY"
