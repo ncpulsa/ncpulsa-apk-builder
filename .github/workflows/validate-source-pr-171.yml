@@ -73,9 +73,9 @@ jobs:
         working-directory: source
         run: |
           set -euo pipefail
-          grep -Eq '^[[:space:]]*applicationId[[:space:]]*=[[:space:]]*"id\\.ncpulsa\\.member"[[:space:]]*$' android-member/app/build.gradle.kts
-          grep -Eq '^[[:space:]]*versionName[[:space:]]*=[[:space:]]*"0\\.6\\.23"[[:space:]]*$' android-member/app/build.gradle.kts
-          grep -Eq '^[[:space:]]*versionCode[[:space:]]*=[[:space:]]*146[[:space:]]*$' android-member/app/build.gradle.kts
+          grep -Fq 'applicationId = "id.ncpulsa.member"' android-member/app/build.gradle.kts
+          grep -Fq 'versionName = "0.6.23"' android-member/app/build.gradle.kts
+          grep -Fq 'versionCode = 146' android-member/app/build.gradle.kts
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
