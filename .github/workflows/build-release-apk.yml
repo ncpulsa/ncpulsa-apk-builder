@@ -4,9 +4,14 @@ name: NcPulsa Release APK Builder
   workflow_dispatch:
     inputs:
       source_ref:
-        description: "Branch atau commit pada PR sumber terbuka menuju main; pemeriksaan wajib dijalankan oleh builder"
+        description: "Branch atau commit sumber yang akan dibangun"
         required: true
         default: "fix/android-pln-token-print-auto-wrap-v0.6.9"
+        type: string
+      source_pr:
+        description: "Nomor PR sumber yang sudah digabung ke main"
+        required: true
+        default: "170"
         type: string
 
 permissions:
@@ -61,21 +66,23 @@ jobs:
           cat NC_PULSA_BUILD_RULES.md
           cat docs/ANDROID_APK_BUILD_RULES.md
 
-      - name: Require an open PR to main with exact source SHA
+      - name: Require the exact merged source PR and SHA
         env:
           GH_TOKEN: ${{ secrets.SOURCE_TOKEN }}
+          REQUESTED_PR: ${{ inputs.source_pr }}
         run: |
           set -euo pipefail
-          PR_JSON="$(gh api --paginate "repos/$SOURCE_REPO/commits/$SOURCE_SHA/pulls" -H "Accept: application/vnd.github+json")"
-          PR_NUMBER="$(printf '%s' "$PR_JSON" | jq -r '[.[] | select((.state=="open" or .merged==true) and .base.ref=="main")][0].number // empty')"
-          test -n "$PR_NUMBER" || { echo "::error::Source SHA wajib berada pada PR menuju main (terbuka atau sudah digabung)"; exit 1; }
-          echo "SOURCE_PR=$PR_NUMBER" >> "$GITHUB_ENV"
-          echo "Source PR: #$PR_NUMBER"
-          PR_HEAD="$(gh api "repos/$SOURCE_REPO/pulls/$PR_NUMBER" --jq '.head.sha')"
-          test "$PR_HEAD" = "$SOURCE_SHA" || { echo "::error::PR head SHA tidak sama dengan source SHA"; exit 1; }
-          echo "PR #$PR_NUMBER targets main and points to the exact source SHA (open or merged)."
-          echo "Source-account checks are re-executed in this builder account below; no check is waived."
-
+          [[ "$REQUESTED_PR" =~ ^[0-9]+$ ]] || { echo "::error::Nomor PR tidak valid"; exit 1; }
+          PR_JSON="$(gh api "repos/$SOURCE_REPO/pulls/$REQUESTED_PR")"
+          PR_STATE="$(printf '%s' "$PR_JSON" | jq -r '.state')"
+          PR_MERGED="$(printf '%s' "$PR_JSON" | jq -r '.merged')"
+          PR_BASE="$(printf '%s' "$PR_JSON" | jq -r '.base.ref')"
+          PR_HEAD="$(printf '%s' "$PR_JSON" | jq -r '.head.sha')"
+          test "$PR_STATE" = "closed" && test "$PR_MERGED" = "true" && test "$PR_BASE" = "main" || { echo "::error::PR sumber harus sudah digabung ke main"; exit 1; }
+          test "$PR_HEAD" = "$SOURCE_SHA" || { echo "::error::SHA branch sumber tidak sama dengan head SHA PR #$REQUESTED_PR"; exit 1; }
+          echo "SOURCE_PR=$REQUESTED_PR" >> "$GITHUB_ENV"
+          echo "PR #$REQUESTED_PR merged to main and exact source SHA verified."
+          echo "All source checks are re-executed in this builder; no check is waived."
       - name: Check PR scope for prohibited production changes
         env:
           GH_TOKEN: ${{ secrets.SOURCE_TOKEN }}
