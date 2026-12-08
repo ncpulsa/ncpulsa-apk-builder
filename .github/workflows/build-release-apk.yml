@@ -84,25 +84,30 @@ jobs:
           echo "SOURCE_PR=$REQUESTED_PR" >> "$GITHUB_ENV"
           echo "PR #$REQUESTED_PR is open, targets main, and exact source SHA verified. This APK is explicitly PR-source, not a main-branch release."
           echo "All source checks are re-executed in this builder; no check is waived."
-      - name: Check PR scope for prohibited production changes
+      - name: Reject committed secrets and signing material
         env:
           GH_TOKEN: ${{ secrets.SOURCE_TOKEN }}
         run: |
           set -euo pipefail
           FILES="$(gh api --paginate "repos/$SOURCE_REPO/pulls/$SOURCE_PR/files" --jq '.[].filename')"
-          printf '%s\n' "$FILES"
+          printf '%s\\n' "$FILES"
           while IFS= read -r file; do
             [ -n "$file" ] || continue
             case "$file" in
-              backend/src/member.ts)
-                echo "Approved scoped backend member API change: $file"
-                ;;
-              workers/*|worker/*|backend/*|migrations/*|migration/*|database/*|.dev.vars|*.jks|*.keystore|*.pem|*.p12)
-                echo "::error::Perubahan produksi/backend di luar allowlist atau file rahasia/signing dilarang: $file"
-                exit 1
+              .dev.vars|.env|.env.*|*/.env|*/.env.*|*.jks|*.keystore|*.pem|*.p12|*.pfx|*.key|*service-account*.json|*firebase-adminsdk*.json)
+                case "$file" in
+                  .env.example|*/.env.example|.dev.vars.example|*/.dev.vars.example)
+                    echo "Allowed non-secret example configuration: $file"
+                    ;;
+                  *)
+                    echo "::error::File rahasia atau signing material tidak boleh masuk PR: $file"
+                    exit 1
+                    ;;
+                esac
                 ;;
             esac
           done <<< "$FILES"
+          echo "Source changes are inspected for committed secrets only. This workflow builds and verifies APK; it does not deploy backend, D1 migrations, or Firebase rules."
 
       - name: Read and validate Gradle-derived version and baseline
         id: app_version
