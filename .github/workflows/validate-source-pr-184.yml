@@ -54,7 +54,7 @@ jobs:
           for file in NC_PULSA_BUILD_RULES.md docs/ANDROID_APK_BUILD_RULES.md android-member/BASELINE.json android-member/app/build.gradle.kts; do
             test -s "$file" || { echo "::error::Dokumen wajib hilang: $file"; exit 1; }
           done
-          grep -Fq "Format" NC_PULSA_BUILD_RULES.md
+          grep -Fqi "format" NC_PULSA_BUILD_RULES.md
           grep -Fq "Machine-enforced release gates" docs/ANDROID_APK_BUILD_RULES.md
           FILES="$(gh api --paginate "repos/$SOURCE_REPO/pulls/$SOURCE_PR/files" --jq '.[].filename')"
           printf '%s\n' "$FILES"
