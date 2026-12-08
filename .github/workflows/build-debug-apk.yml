@@ -6,7 +6,7 @@ name: NcPulsa Debug APK Builder
       source_ref:
         description: "Branch, tag, atau commit source NcPulsa"
         required: true
-        default: "main"
+        default: "feat/ewallet-kyc-gate-166"
         type: string
 
 permissions:
@@ -29,7 +29,7 @@ jobs:
       - name: Checkout private NcPulsa source
         uses: actions/checkout@v4
         with:
-          repository: Ro0TN3T/ncpulsa-admin-panel
+          repository: ncpulsa/ncpulsa-admin-panel
           ref: ${{ inputs.source_ref }}
           token: ${{ secrets.SOURCE_TOKEN }}
           path: source
@@ -136,7 +136,7 @@ jobs:
         run: |
           {
             echo "## NcPulsa APK Build"
-            echo "- Source: Ro0TN3T/ncpulsa-admin-panel"
+            echo "- Source: ncpulsa/ncpulsa-admin-panel"
             echo "- Commit: ${SOURCE_SHA:-unknown}"
             echo "- Version: ${{ steps.app_version.outputs.version_name }}"
             echo "- Version Code: ${{ steps.app_version.outputs.version_code }}"
