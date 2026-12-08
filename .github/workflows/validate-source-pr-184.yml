@@ -1,0 +1,136 @@
+name: Validate NcPulsa receipt formatting PR 184
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/validate-source-pr-184.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ncpulsa-source-pr-184-validation
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    env:
+      SOURCE_REPO: Ro0TN3T/ncpulsa-admin-panel
+      SOURCE_PR: "184"
+      EXPECTED_SOURCE_SHA: "208061b2213c03761430f2ea77a613583ed6e902"
+    steps:
+      - name: Verify exact source PR head
+        env:
+          GH_TOKEN: ${{ secrets.SOURCE_TOKEN }}
+        run: |
+          set -euo pipefail
+          PR_JSON="$(gh api "repos/$SOURCE_REPO/pulls/$SOURCE_PR")"
+          test "$(jq -r '.state' <<<"$PR_JSON")" = "open"
+          test "$(jq -r '.merged' <<<"$PR_JSON")" = "false"
+          test "$(jq -r '.base.ref' <<<"$PR_JSON")" = "main"
+          ACTUAL_SHA="$(jq -r '.head.sha' <<<"$PR_JSON")"
+          test "$ACTUAL_SHA" = "$EXPECTED_SOURCE_SHA" || { echo "::error::PR head berubah: $ACTUAL_SHA"; exit 1; }
+          echo "Validated exact PR #184 SHA: $ACTUAL_SHA"
+
+      - name: Checkout exact source SHA
+        uses: actions/checkout@v4
+        with:
+          repository: Ro0TN3T/ncpulsa-admin-panel
+          ref: ${{ env.EXPECTED_SOURCE_SHA }}
+          token: ${{ secrets.SOURCE_TOKEN }}
+          path: source
+          fetch-depth: 0
+
+      - name: Verify policy documents, PR scope, and version
+        working-directory: source
+        env:
+          GH_TOKEN: ${{ secrets.SOURCE_TOKEN }}
+        run: |
+          set -euo pipefail
+          for file in NC_PULSA_BUILD_RULES.md docs/ANDROID_APK_BUILD_RULES.md android-member/BASELINE.json android-member/app/build.gradle.kts; do
+            test -s "$file" || { echo "::error::Dokumen wajib hilang: $file"; exit 1; }
+          done
+          grep -Fq "Format" NC_PULSA_BUILD_RULES.md
+          grep -Fq "Machine-enforced release gates" docs/ANDROID_APK_BUILD_RULES.md
+          FILES="$(gh api --paginate "repos/$SOURCE_REPO/pulls/$SOURCE_PR/files" --jq '.[].filename')"
+          printf '%s\n' "$FILES"
+          while IFS= read -r file; do
+            [ -n "$file" ] || continue
+            case "$file" in
+              android-member/*|NC_PULSA_BUILD_RULES.md|docs/ANDROID_APK_BUILD_RULES.md) ;;
+              *) echo "::error::File di luar ruang lingkup Android/aturan: $file"; exit 1 ;;
+            esac
+          done <<< "$FILES"
+          mapfile -t CODES < <(grep -E '^[[:space:]]*versionCode[[:space:]]*=' android-member/app/build.gradle.kts | sed -E 's/^[[:space:]]*versionCode[[:space:]]*=[[:space:]]*([0-9]+)[[:space:]]*$/\1/')
+          mapfile -t NAMES < <(grep -E '^[[:space:]]*versionName[[:space:]]*=' android-member/app/build.gradle.kts | sed -E 's/^[[:space:]]*versionName[[:space:]]*=[[:space:]]*"([^"]+)"[[:space:]]*$/\1/')
+          test "${#CODES[@]}" -eq 1 && test "${#NAMES[@]}" -eq 1
+          VERSION_CODE="${CODES[0]}"
+          VERSION_NAME="${NAMES[0]}"
+          BASELINE_CODE="$(jq -er '.version_code | numbers' android-member/BASELINE.json)"
+          test "$VERSION_CODE" -gt "$BASELINE_CODE"
+          echo "Gradle version: $VERSION_NAME ($VERSION_CODE); approved baseline code: $BASELINE_CODE"
+
+      - name: Install locked dependencies
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: source/package-lock.json
+
+      - name: Backend typecheck and tests
+        working-directory: source
+        run: |
+          npm ci --ignore-scripts --no-fund --no-audit
+          npm run typecheck --workspace backend
+          npm run test --workspace backend
+
+      - name: Dependency security audit
+        working-directory: source
+        run: npm audit --audit-level=low
+
+      - name: Android baseline guard
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+
+      - name: Run Android baseline guard
+        working-directory: source
+        env:
+          GITHUB_BASE_REF: main
+        run: python3 scripts/verify-android-baseline.py
+
+      - name: Android unit tests, lint, and debug compilation
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools build-tools;35.0.0
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Run Android checks
+        working-directory: source/android-member
+        run: gradle testDebugUnitTest lintDebug assembleDebug --no-build-cache --stacktrace
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "## NcPulsa PR #184 validation"
+            echo "- Source SHA: $EXPECTED_SOURCE_SHA"
+            echo "- Source PR: #184"
+            echo "- Builder account: ncpulsa"
+            echo "- Backend typecheck/tests, npm audit, baseline guard, Android tests/lint/debug build are required."
+            echo "- No release APK is created before source PR merge and release workflow gates."
+          } >> "$GITHUB_STEP_SUMMARY"
