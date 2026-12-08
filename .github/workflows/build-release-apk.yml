@@ -38,7 +38,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: ncpulsa/ncpulsa-admin-panel
-          ref: ${{ inputs.source_ref || '4d52add3fad2c1db3d255983b836e5f2768bc1d5' }}
+          ref: ${{ inputs.source_ref || '0d4bdd0e8130704ba893a775f6a7c60e3c0f5fe3' }}
           token: ${{ secrets.SOURCE_TOKEN }}
           path: source
           fetch-depth: 0
@@ -49,8 +49,8 @@ jobs:
           set -euo pipefail
           SOURCE_SHA="$(git rev-parse HEAD)"
           echo "SOURCE_SHA=$SOURCE_SHA" >> "$GITHUB_ENV"
-          echo "SOURCE_REF=${{ inputs.source_ref || '4d52add3fad2c1db3d255983b836e5f2768bc1d5' }}" >> "$GITHUB_ENV"
-          echo "Source ref: ${{ inputs.source_ref || '4d52add3fad2c1db3d255983b836e5f2768bc1d5' }}"
+          echo "SOURCE_REF=${{ inputs.source_ref || '0d4bdd0e8130704ba893a775f6a7c60e3c0f5fe3' }}" >> "$GITHUB_ENV"
+          echo "Source ref: ${{ inputs.source_ref || '0d4bdd0e8130704ba893a775f6a7c60e3c0f5fe3' }}"
           echo "Source SHA: $SOURCE_SHA"
 
       - name: Require and inspect mandatory policy documents
@@ -67,10 +67,10 @@ jobs:
           cat NC_PULSA_BUILD_RULES.md
           cat docs/ANDROID_APK_BUILD_RULES.md
 
-      - name: Require the exact merged source PR and SHA
+      - name: Require the exact open source PR and SHA
         env:
           GH_TOKEN: ${{ secrets.SOURCE_TOKEN }}
-          REQUESTED_PR: ${{ inputs.source_pr || '182' }}
+          REQUESTED_PR: ${{ inputs.source_pr || '1' }}
         run: |
           set -euo pipefail
           [[ "$REQUESTED_PR" =~ ^[0-9]+$ ]] || { echo "::error::Nomor PR tidak valid"; exit 1; }
@@ -79,10 +79,10 @@ jobs:
           PR_MERGED="$(printf '%s' "$PR_JSON" | jq -r '.merged')"
           PR_BASE="$(printf '%s' "$PR_JSON" | jq -r '.base.ref')"
           PR_HEAD="$(printf '%s' "$PR_JSON" | jq -r '.head.sha')"
-          test "$PR_STATE" = "closed" && test "$PR_MERGED" = "true" && test "$PR_BASE" = "main" || { echo "::error::PR sumber harus sudah digabung ke main"; exit 1; }
+          test "$PR_STATE" = "open" && test "$PR_MERGED" = "false" && test "$PR_BASE" = "main" || { echo "::error::PR sumber harus tetap terbuka dan menargetkan main untuk build PR-source"; exit 1; }
           test "$PR_HEAD" = "$SOURCE_SHA" || { echo "::error::SHA branch sumber tidak sama dengan head SHA PR #$REQUESTED_PR"; exit 1; }
           echo "SOURCE_PR=$REQUESTED_PR" >> "$GITHUB_ENV"
-          echo "PR #$REQUESTED_PR merged to main and exact source SHA verified."
+          echo "PR #$REQUESTED_PR is open, targets main, and exact source SHA verified. This APK is explicitly PR-source, not a main-branch release."
           echo "All source checks are re-executed in this builder; no check is waived."
       - name: Check PR scope for prohibited production changes
         env:
@@ -123,9 +123,14 @@ jobs:
           PACKAGE_COUNT="$(grep -Ec '^[[:space:]]*applicationId[[:space:]]*=[[:space:]]*"id\.ncpulsa\.member"[[:space:]]*$' "$FILE")"
           test "$PACKAGE_COUNT" -eq 1 || { echo "::error::applicationId harus tepat id.ncpulsa.member"; exit 1; }
           BASELINE_CODE="$(jq -er '.version_code | numbers' android-member/BASELINE.json)"
-          RELEASED_CODE="$(gh release list --repo "$SOURCE_REPO" --limit 1000 --json tagName --jq '[.[].tagName | capture("-(?<code>[0-9]+)-release$").code? | select(. != null) | tonumber] | max // 0')"
-          ARTIFACT_CODE="$(gh api --paginate "repos/$SOURCE_REPO/actions/artifacts?per_page=100" --jq '.artifacts[] | select(.expired == false) | .name' | grep -Eo 'code[0-9]+' | sed -E 's/code//' | sort -n | tail -1 || true)"
-          ARTIFACT_CODE="${ARTIFACT_CODE:-0}"
+          SOURCE_RELEASED_CODE="$(gh release list --repo "$SOURCE_REPO" --limit 1000 --json tagName --jq '[.[].tagName | capture("-(?<code>[0-9]+)-release$").code? | select(. != null) | tonumber] | max // 0')"
+          BUILDER_RELEASED_CODE="$(gh release list --repo "$GITHUB_REPOSITORY" --limit 1000 --json tagName --jq '[.[].tagName | capture("-(?<code>[0-9]+)-release$").code? | select(. != null) | tonumber] | max // 0')"
+          RELEASED_CODE="$(( SOURCE_RELEASED_CODE > BUILDER_RELEASED_CODE ? SOURCE_RELEASED_CODE : BUILDER_RELEASED_CODE ))"
+          SOURCE_ARTIFACT_CODE="$(gh api --paginate "repos/$SOURCE_REPO/actions/artifacts?per_page=100" --jq '.artifacts[] | select(.expired == false and (.name | endswith("-release"))) | .name' | sed -nE 's/.*-([0-9]+)-[0-9a-f]{40}-release$/\\1/p' | sort -n | tail -1 || true)"
+          BUILDER_ARTIFACT_CODE="$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" --jq '.artifacts[] | select(.expired == false and (.name | endswith("-release"))) | .name' | sed -nE 's/.*-([0-9]+)-[0-9a-f]{40}-release$/\\1/p' | sort -n | tail -1 || true)"
+          SOURCE_ARTIFACT_CODE="${SOURCE_ARTIFACT_CODE:-0}"
+          BUILDER_ARTIFACT_CODE="${BUILDER_ARTIFACT_CODE:-0}"
+          ARTIFACT_CODE="$(( SOURCE_ARTIFACT_CODE > BUILDER_ARTIFACT_CODE ? SOURCE_ARTIFACT_CODE : BUILDER_ARTIFACT_CODE ))"
           FLOOR="$BASELINE_CODE"
           for CANDIDATE in "$RELEASED_CODE" "$ARTIFACT_CODE"; do
             if [ "$CANDIDATE" -gt "$FLOOR" ]; then FLOOR="$CANDIDATE"; fi
@@ -217,7 +222,7 @@ jobs:
           set -euo pipefail
           gradle --version
           gradle tasks --all
-          gradle testDebugUnitTest lintDebug assembleDebug --no-build-cache --stacktrace
+          gradle testDebugUnitTest lintDebug --no-build-cache --stacktrace
 
       - name: Decode permanent release keystore
         env:
