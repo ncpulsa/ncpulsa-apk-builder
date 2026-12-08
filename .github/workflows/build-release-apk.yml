@@ -6,7 +6,7 @@ name: NcPulsa Release APK Builder
       source_ref:
         description: "Branch atau commit sumber yang akan dibangun"
         required: true
-        default: "5c4c15b002f5658cbcc302463f5c31903cbd1a1c"
+        default: "7f53b48dcdbdb2b733a83e99d34fd44ec382396f"
         type: string
       source_pr:
         description: "Nomor PR sumber yang masih terbuka dan menargetkan main"
@@ -38,10 +38,22 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: ncpulsa/ncpulsa-admin-panel
-          ref: ${{ inputs.source_ref || '5c4c15b002f5658cbcc302463f5c31903cbd1a1c' }}
+          ref: ${{ inputs.source_ref || '7f53b48dcdbdb2b733a83e99d34fd44ec382396f' }}
           token: ${{ secrets.SOURCE_TOKEN }}
           path: source
           fetch-depth: 0
+
+      - name: Embed uploaded identity tutorial photos
+        run: |
+          set -euo pipefail
+          RES_DIR="source/android-member/app/src/main/res/drawable-nodpi"
+          mkdir -p "$RES_DIR"
+          test -s "ktp.webp" || { echo "::error::ktp.webp tidak ditemukan di builder repository"; exit 1; }
+          test -s "selfi+ktp.webp" || { echo "::error::selfi+ktp.webp tidak ditemukan di builder repository"; exit 1; }
+          cp "ktp.webp" "$RES_DIR/ktp.webp"
+          cp "selfi+ktp.webp" "$RES_DIR/selfi_ktp.webp"
+          echo "Embedded tutorial assets:"
+          ls -lh "$RES_DIR/ktp.webp" "$RES_DIR/selfi_ktp.webp"
 
       - name: Capture immutable source identity
         working-directory: source
@@ -49,8 +61,8 @@ jobs:
           set -euo pipefail
           SOURCE_SHA="$(git rev-parse HEAD)"
           echo "SOURCE_SHA=$SOURCE_SHA" >> "$GITHUB_ENV"
-          echo "SOURCE_REF=${{ inputs.source_ref || '5c4c15b002f5658cbcc302463f5c31903cbd1a1c' }}" >> "$GITHUB_ENV"
-          echo "Source ref: ${{ inputs.source_ref || '5c4c15b002f5658cbcc302463f5c31903cbd1a1c' }}"
+          echo "SOURCE_REF=${{ inputs.source_ref || '7f53b48dcdbdb2b733a83e99d34fd44ec382396f' }}" >> "$GITHUB_ENV"
+          echo "Source ref: ${{ inputs.source_ref || '7f53b48dcdbdb2b733a83e99d34fd44ec382396f' }}"
           echo "Source SHA: $SOURCE_SHA"
 
       - name: Require and inspect mandatory policy documents
