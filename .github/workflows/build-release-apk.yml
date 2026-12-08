@@ -1,9 +1,6 @@
 name: NcPulsa Release APK Builder
 
 'on':
-  push:
-    branches:
-      - main
   workflow_dispatch:
     inputs:
       source_ref:
