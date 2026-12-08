@@ -9,7 +9,7 @@ name: NcPulsa Release APK Builder
         default: "0d4bdd0e8130704ba893a775f6a7c60e3c0f5fe3"
         type: string
       source_pr:
-        description: "Nomor PR sumber yang sudah digabung ke main"
+        description: "Nomor PR sumber yang masih terbuka dan menargetkan main"
         required: true
         default: "1"
         type: string
