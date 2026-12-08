@@ -90,7 +90,7 @@ jobs:
         run: |
           set -euo pipefail
           FILES="$(gh api --paginate "repos/$SOURCE_REPO/pulls/$SOURCE_PR/files" --jq '.[].filename')"
-          printf '%s\\n' "$FILES"
+          printf '%s\n' "$FILES"
           while IFS= read -r file; do
             [ -n "$file" ] || continue
             case "$file" in
