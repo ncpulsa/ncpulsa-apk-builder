@@ -1,0 +1,131 @@
+name: NcPulsa production deploy from ncpulsa account
+
+'on':
+  workflow_dispatch:
+    inputs:
+      confirm_production:
+        description: "Saya menyetujui deploy Worker dan Pages NcPulsa ke produksi"
+        required: true
+        default: false
+        type: boolean
+      confirm_d1_migration:
+        description: "Saya menyetujui penerapan migrasi D1 produksi yang masih tertunda"
+        required: true
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ncpulsa-production-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: inputs.confirm_production == true && inputs.confirm_d1_migration == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      SOURCE_REPO: Ro0TN3T/ncpulsa-admin-panel
+      SOURCE_PR: "194"
+    steps:
+      - name: Checkout reviewed production source
+        uses: actions/checkout@v4
+        with:
+          repository: Ro0TN3T/ncpulsa-admin-panel
+          ref: main
+          token: ${{ secrets.SOURCE_TOKEN }}
+          path: source
+          fetch-depth: 0
+
+      - name: Require PR #194 merged into main
+        env:
+          GH_TOKEN: ${{ secrets.SOURCE_TOKEN }}
+        run: |
+          set -euo pipefail
+          PR_JSON="$(gh api "repos/$SOURCE_REPO/pulls/$SOURCE_PR")"
+          test "$(jq -r '.state' <<< "$PR_JSON")" = "closed"
+          test "$(jq -r '.merged' <<< "$PR_JSON")" = "true"
+          test "$(jq -r '.base.ref' <<< "$PR_JSON")" = "main"
+          SOURCE_SHA="$(git -C source rev-parse HEAD)"
+          echo "SOURCE_SHA=$SOURCE_SHA" >> "$GITHUB_ENV"
+          echo "PR #$SOURCE_PR is merged; production source main is $SOURCE_SHA"
+
+      - name: Set up Node.js and npm
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22.12.0"
+          cache: npm
+          cache-dependency-path: source/package-lock.json
+
+      - name: Install npm 11.6.0 and locked dependencies
+        run: |
+          npm install --global npm@11.6.0
+          cd source
+          npm ci --no-fund --no-audit
+
+      - name: Build frontend and typecheck Worker
+        working-directory: source
+        run: npm run build
+
+      - name: Run Worker and SQL regression tests
+        working-directory: source
+        run: |
+          set -euo pipefail
+          npm test
+          npm run test:sql
+
+      - name: Record verified existing production migrations
+        working-directory: source
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          npx wrangler d1 execute ncpulsa-db --remote --config backend/wrangler.toml --command "INSERT OR IGNORE INTO d1_migrations(name) SELECT '0001_initial.sql' WHERE (SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('roles','permissions','role_permissions','admins','admin_roles','users','categories','products','price_rules','user_prices','reseller_levels','reseller_network','wallets','wallet_ledger','deposits','payment_transactions','transactions','transaction_logs','provider_callbacks','provider_settings','provider_request_logs','sync_logs','commissions','promotions','notifications','support_tickets','support_messages','admin_logs','login_attempts')) = 29;"
+          npx wrangler d1 execute ncpulsa-db --remote --config backend/wrangler.toml --command "INSERT OR IGNORE INTO d1_migrations(name) SELECT '0002_business_workflows.sql' WHERE (SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('roles','permissions','role_permissions','admins','admin_roles','users','categories','products','price_rules','user_prices','reseller_levels','reseller_network','wallets','wallet_ledger','deposits','payment_transactions','transactions','transaction_logs','provider_callbacks','provider_settings','provider_request_logs','sync_logs','commissions','promotions','notifications','support_tickets','support_messages','admin_logs','login_attempts','promotion_redemptions','commission_withdrawals','price_history','transaction_status_history','scheduled_jobs')) = 34 AND (SELECT COUNT(*) FROM pragma_table_info('transactions') WHERE name IN ('idempotency_key','provider_mode','initiated_by_admin_id')) = 3 AND (SELECT COUNT(*) FROM pragma_table_info('deposits') WHERE name IN ('reference_code','updated_at')) = 2 AND (SELECT COUNT(*) FROM pragma_table_info('promotions') WHERE name IN ('description','product_ids_json')) = 2 AND (SELECT COUNT(*) FROM pragma_table_info('products') WHERE name IN ('provider_active','provider_stock','provider_unlimited_stock','provider_description')) = 4 AND (SELECT COUNT(*) FROM pragma_table_info('price_history') WHERE name='price_kind') = 1 AND (SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name IN ('idx_transactions_idempotency','idx_deposits_reference','idx_support_tickets_status','idx_commissions_user_status')) = 4 AND (SELECT COUNT(*) FROM pragma_table_info('deposits') WHERE name IN ('base_amount','unique_code','expires_at')) = 0;"
+          npx wrangler d1 execute ncpulsa-db --remote --config backend/wrangler.toml --command "SELECT id, name, applied_at FROM d1_migrations ORDER BY id;"
+
+      - name: Apply pending production D1 migrations
+        working-directory: source
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx wrangler d1 migrations apply ncpulsa-db --remote --config backend/wrangler.toml
+
+      - name: Verify identity verification migration
+        working-directory: source
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          npx wrangler d1 execute ncpulsa-db --remote --config backend/wrangler.toml --command "SELECT name FROM d1_migrations WHERE name = '0023_google_drive_settings.sql';"
+          npx wrangler d1 execute ncpulsa-db --remote --config backend/wrangler.toml --command "PRAGMA table_info(identity_verifications);"
+
+      - name: Deploy production API Worker
+        working-directory: source
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx wrangler deploy --config backend/wrangler.toml
+
+      - name: Deploy production admin Pages
+        working-directory: source
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx wrangler pages deploy frontend/dist --project-name ncpulsa-admin-panel --branch main
+
+      - name: Production deployment summary
+        if: always()
+        run: |
+          {
+            echo "## NcPulsa production deployment"
+            echo "- Source: $SOURCE_REPO"
+            echo "- PR: #$SOURCE_PR"
+            echo "- Source SHA: ${SOURCE_SHA:-not verified}"
+            echo "- D1 migration, Worker, and Pages are run only after both explicit confirmations."
+            echo "- Runner belongs to ncpulsa/ncpulsa-apk-builder, not Ro0TN3T/ncpulsa-admin-panel."
+          } >> "$GITHUB_STEP_SUMMARY"
