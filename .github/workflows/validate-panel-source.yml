@@ -1,0 +1,93 @@
+name: NcPulsa private panel source validation
+
+'on':
+  workflow_dispatch:
+    inputs:
+      source_ref:
+        description: "Commit SHA atau branch source panel privat"
+        required: true
+        default: "c19aa354f33a040d3e2b145791444eb1c244114a"
+        type: string
+      source_pr:
+        description: "Nomor PR source yang harus diverifikasi"
+        required: true
+        default: "194"
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ncpulsa-panel-source-validation
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      SOURCE_REPO: Ro0TN3T/ncpulsa-admin-panel
+    steps:
+      - name: Checkout private panel source
+        uses: actions/checkout@v4
+        with:
+          repository: Ro0TN3T/ncpulsa-admin-panel
+          ref: ${{ inputs.source_ref }}
+          token: ${{ secrets.SOURCE_TOKEN }}
+          path: source
+          fetch-depth: 0
+
+      - name: Verify exact open PR and source SHA
+        env:
+          GH_TOKEN: ${{ secrets.SOURCE_TOKEN }}
+          REQUESTED_PR: ${{ inputs.source_pr }}
+          REQUESTED_REF: ${{ inputs.source_ref }}
+        run: |
+          set -euo pipefail
+          [[ "$REQUESTED_PR" =~ ^[0-9]+$ ]]
+          cd source
+          SOURCE_SHA="$(git rev-parse HEAD)"
+          test "$SOURCE_SHA" = "$REQUESTED_REF"
+          PR_JSON="$(gh api "repos/$SOURCE_REPO/pulls/$REQUESTED_PR")"
+          test "$(jq -r '.state' <<< "$PR_JSON")" = "open"
+          test "$(jq -r '.merged' <<< "$PR_JSON")" = "false"
+          test "$(jq -r '.base.ref' <<< "$PR_JSON")" = "main"
+          test "$(jq -r '.head.sha' <<< "$PR_JSON")" = "$SOURCE_SHA"
+          echo "SOURCE_SHA=$SOURCE_SHA" >> "$GITHUB_ENV"
+          echo "SOURCE_PR=$REQUESTED_PR" >> "$GITHUB_ENV"
+          echo "Validated private source PR #$REQUESTED_PR at $SOURCE_SHA"
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22.12.0"
+          cache: npm
+          cache-dependency-path: source/package-lock.json
+
+      - name: Install locked dependencies
+        working-directory: source
+        run: npm ci --ignore-scripts --no-fund --no-audit
+
+      - name: Build frontend and typecheck Worker
+        working-directory: source
+        run: npm run build
+
+      - name: Run Worker tests
+        working-directory: source
+        run: npm test
+
+      - name: Run SQL workflow regression tests
+        working-directory: source
+        run: npm run test:sql
+
+      - name: Summarize validation
+        if: always()
+        run: |
+          {
+            echo "## NcPulsa panel source validation"
+            echo "- Private source: $SOURCE_REPO"
+            echo "- PR: #${SOURCE_PR:-not verified}"
+            echo "- Exact source SHA: ${SOURCE_SHA:-not verified}"
+            echo "- This workflow runs in the ncpulsa builder repository, not the Ro0TN3T Actions quota."
+            echo "- Production deployment and D1 migration are not performed by this validation workflow."
+          } >> "$GITHUB_STEP_SUMMARY"
