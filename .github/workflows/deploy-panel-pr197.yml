@@ -1,0 +1,133 @@
+name: NcPulsa production deploy from ncpulsa builder (PR 197)
+
+'on':
+  push:
+    branches:
+      - main
+    paths:
+      - .github/workflows/deploy-panel-pr197.yml
+  workflow_dispatch:
+    inputs:
+      confirm_production:
+        description: "Setujui deploy Worker dan Pages NcPulsa ke produksi"
+        required: true
+        default: false
+        type: boolean
+      confirm_d1_migration:
+        description: "Setujui penerapan migrasi D1 produksi yang tertunda"
+        required: true
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ncpulsa-production-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.event_name == 'push' || (inputs.confirm_production == true && inputs.confirm_d1_migration == true)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      SOURCE_REPO: Ro0TN3T/ncpulsa-admin-panel
+      SOURCE_PR: "197"
+      SOURCE_SHA_PIN: 5b8e86cd97298c99b1486edab987481445ebf422
+    steps:
+      - name: Checkout exact source from Ro0TN3T account
+        uses: actions/checkout@v4
+        with:
+          repository: Ro0TN3T/ncpulsa-admin-panel
+          ref: 5b8e86cd97298c99b1486edab987481445ebf422
+          token: ${{ secrets.SOURCE_TOKEN }}
+          path: source
+          fetch-depth: 0
+
+      - name: Verify pinned source SHA
+        run: |
+          set -euo pipefail
+          SOURCE_SHA="$(git -C source rev-parse HEAD)"
+          test "$SOURCE_SHA" = "$SOURCE_SHA_PIN"
+          echo "SOURCE_SHA=$SOURCE_SHA" >> "$GITHUB_ENV"
+          echo "Verified source $SOURCE_SHA"
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22.12.0"
+          cache: npm
+          cache-dependency-path: source/package-lock.json
+
+      - name: Install locked dependencies
+        run: |
+          npm install --global npm@11.6.0
+          cd source
+          npm ci --no-fund --no-audit
+
+      - name: Build frontend and typecheck Worker
+        working-directory: source
+        run: npm run build
+
+      - name: Run Worker and SQL regression tests
+        working-directory: source
+        run: |
+          set -euo pipefail
+          npm test
+          npm run test:sql
+
+      - name: Read-only production D1 migration preflight
+        working-directory: source
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          test -f database/migrations/0023_google_drive_settings.sql
+          test -f database/migrations/0024_whatsapp_cs_settings.sql
+          npx wrangler d1 migrations list ncpulsa-db --remote --config backend/wrangler.toml
+
+      - name: Apply pending production D1 migrations
+        working-directory: source
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx wrangler d1 migrations apply ncpulsa-db --remote --config backend/wrangler.toml
+
+      - name: Verify identity and WhatsApp CS schema/data
+        working-directory: source
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          npx wrangler d1 execute ncpulsa-db --remote --config backend/wrangler.toml --command "SELECT name FROM d1_migrations WHERE name IN ('0023_google_drive_settings.sql','0024_whatsapp_cs_settings.sql') ORDER BY name;"
+          npx wrangler d1 execute ncpulsa-db --remote --config backend/wrangler.toml --command "PRAGMA table_info(identity_verifications);"
+          npx wrangler d1 execute ncpulsa-db --remote --config backend/wrangler.toml --command "SELECT id, phone_number, updated_at FROM whatsapp_cs_settings WHERE id=1;"
+
+      - name: Deploy production API Worker
+        working-directory: source
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx wrangler deploy --config backend/wrangler.toml
+
+      - name: Deploy production admin Pages
+        working-directory: source
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx wrangler pages deploy frontend/dist --project-name ncpulsa-admin-panel --branch main
+
+      - name: Deployment summary
+        if: always()
+        run: |
+          {
+            echo "## NcPulsa production deployment"
+            echo "- Builder repository: ncpulsa/ncpulsa-apk-builder"
+            echo "- Source repository: $SOURCE_REPO"
+            echo "- Source PR: #$SOURCE_PR"
+            echo "- Pinned source SHA: $SOURCE_SHA_PIN"
+            echo "- Checked out source SHA: ${SOURCE_SHA:-not verified}"
+          } >> "$GITHUB_STEP_SUMMARY"
