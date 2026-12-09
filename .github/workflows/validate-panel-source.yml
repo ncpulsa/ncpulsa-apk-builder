@@ -6,12 +6,12 @@ name: NcPulsa private panel source validation
       source_ref:
         description: "Commit SHA atau branch source panel privat"
         required: true
-        default: "c19aa354f33a040d3e2b145791444eb1c244114a"
+        default: "f4ae092c558410f5cd750340d093882f8791b824"
         type: string
       source_pr:
         description: "Nomor PR source yang harus diverifikasi"
         required: true
-        default: "194"
+        default: "197"
         type: string
 
 permissions:
