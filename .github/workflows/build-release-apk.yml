@@ -6,12 +6,12 @@ name: NcPulsa Release APK Builder
       source_ref:
         description: "Branch atau commit sumber yang akan dibangun"
         required: true
-        default: "9a0317f15c8c98d486e14c334fa31dd5751ab1b4"
+        default: "6162ce87205cac84ff69166ec98a09536d04c8c2"
         type: string
       source_pr:
         description: "Nomor PR sumber yang masih terbuka dan menargetkan main"
         required: true
-        default: "1"
+        default: "194"
         type: string
 
 permissions:
@@ -28,7 +28,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     env:
-      SOURCE_REPO: ncpulsa/ncpulsa-admin-panel
+      SOURCE_REPO: Ro0TN3T/ncpulsa-admin-panel
 
     steps:
       - name: Checkout builder repository
@@ -37,8 +37,8 @@ jobs:
       - name: Checkout requested source ref
         uses: actions/checkout@v4
         with:
-          repository: ncpulsa/ncpulsa-admin-panel
-          ref: ${{ inputs.source_ref || '9a0317f15c8c98d486e14c334fa31dd5751ab1b4' }}
+          repository: Ro0TN3T/ncpulsa-admin-panel
+          ref: ${{ inputs.source_ref || '6162ce87205cac84ff69166ec98a09536d04c8c2' }}
           token: ${{ secrets.SOURCE_TOKEN }}
           path: source
           fetch-depth: 0
@@ -61,8 +61,8 @@ jobs:
           set -euo pipefail
           SOURCE_SHA="$(git rev-parse HEAD)"
           echo "SOURCE_SHA=$SOURCE_SHA" >> "$GITHUB_ENV"
-          echo "SOURCE_REF=${{ inputs.source_ref || '9a0317f15c8c98d486e14c334fa31dd5751ab1b4' }}" >> "$GITHUB_ENV"
-          echo "Source ref: ${{ inputs.source_ref || '9a0317f15c8c98d486e14c334fa31dd5751ab1b4' }}"
+          echo "SOURCE_REF=${{ inputs.source_ref || '6162ce87205cac84ff69166ec98a09536d04c8c2' }}" >> "$GITHUB_ENV"
+          echo "Source ref: ${{ inputs.source_ref || '6162ce87205cac84ff69166ec98a09536d04c8c2' }}"
           echo "Source SHA: $SOURCE_SHA"
 
       - name: Require and inspect mandatory policy documents
@@ -82,7 +82,7 @@ jobs:
       - name: Require the exact open source PR and SHA
         env:
           GH_TOKEN: ${{ secrets.SOURCE_TOKEN }}
-          REQUESTED_PR: ${{ inputs.source_pr || '1' }}
+          REQUESTED_PR: ${{ inputs.source_pr || '194' }}
         run: |
           set -euo pipefail
           [[ "$REQUESTED_PR" =~ ^[0-9]+$ ]] || { echo "::error::Nomor PR tidak valid"; exit 1; }
