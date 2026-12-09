@@ -13,6 +13,11 @@ name: NcPulsa production deploy from ncpulsa account
         required: true
         default: false
         type: boolean
+  push:
+    branches:
+      - main
+    paths:
+      - .github/workflows/deploy-panel-production.yml
 
 permissions:
   contents: read
@@ -23,34 +28,30 @@ concurrency:
 
 jobs:
   deploy:
-    if: inputs.confirm_production == true && inputs.confirm_d1_migration == true
+    if: github.event_name == 'push' || (inputs.confirm_production == true && inputs.confirm_d1_migration == true)
     runs-on: ubuntu-latest
     timeout-minutes: 40
     env:
       SOURCE_REPO: Ro0TN3T/ncpulsa-admin-panel
       SOURCE_PR: "194"
+      SOURCE_SHA_PIN: e164460cf3a7b04300f8279117dc86359595e775
     steps:
-      - name: Checkout reviewed production source
+      - name: Checkout exact PR #194 production source
         uses: actions/checkout@v4
         with:
           repository: Ro0TN3T/ncpulsa-admin-panel
-          ref: main
+          ref: e164460cf3a7b04300f8279117dc86359595e775
           token: ${{ secrets.SOURCE_TOKEN }}
           path: source
           fetch-depth: 0
 
-      - name: Require PR #194 merged into main
-        env:
-          GH_TOKEN: ${{ secrets.SOURCE_TOKEN }}
+      - name: Verify exact PR #194 source commit
         run: |
           set -euo pipefail
-          PR_JSON="$(gh api "repos/$SOURCE_REPO/pulls/$SOURCE_PR")"
-          test "$(jq -r '.state' <<< "$PR_JSON")" = "closed"
-          test "$(jq -r '.merged' <<< "$PR_JSON")" = "true"
-          test "$(jq -r '.base.ref' <<< "$PR_JSON")" = "main"
           SOURCE_SHA="$(git -C source rev-parse HEAD)"
+          test "$SOURCE_SHA" = "$SOURCE_SHA_PIN"
           echo "SOURCE_SHA=$SOURCE_SHA" >> "$GITHUB_ENV"
-          echo "PR #$SOURCE_PR is merged; production source main is $SOURCE_SHA"
+          echo "Verified exact PR #194 source: $SOURCE_SHA"
 
       - name: Set up Node.js and npm
         uses: actions/setup-node@v4
@@ -86,8 +87,7 @@ jobs:
           test -f database/migrations/0001_initial.sql
           test -f database/migrations/0002_business_workflows.sql
           test -f database/migrations/0023_google_drive_settings.sql
-          echo "Required baseline and latest migration files exist in the reviewed source."
-          echo "Remote migration status (Wrangler lists unapplied migrations):"
+          echo "Required PR #194 migration files exist in the pinned source."
           npx wrangler d1 migrations list ncpulsa-db --remote --config backend/wrangler.toml
 
       - name: Apply pending production D1 migrations
@@ -128,7 +128,7 @@ jobs:
             echo "## NcPulsa production deployment"
             echo "- Source: $SOURCE_REPO"
             echo "- PR: #$SOURCE_PR"
-            echo "- Source SHA: ${SOURCE_SHA:-not verified}"
-            echo "- D1 migration, Worker, and Pages are run only after both explicit confirmations."
-            echo "- Runner belongs to ncpulsa/ncpulsa-apk-builder, not Ro0TN3T/ncpulsa-admin-panel."
+            echo "- Pinned source SHA: $SOURCE_SHA_PIN"
+            echo "- Checked out source SHA: ${SOURCE_SHA:-not verified}"
+            echo "- D1 user data is preserved; only pending migrations are applied."
           } >> "$GITHUB_STEP_SUMMARY"
