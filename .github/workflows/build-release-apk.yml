@@ -6,12 +6,12 @@ name: NcPulsa Release APK Builder
       source_ref:
         description: "Branch atau commit sumber yang akan dibangun"
         required: true
-        default: "57ab95c6e0d94ebf1ab095d2fd638a799cc7abeb"
+        default: "f4ae092c558410f5cd750340d093882f8791b824"
         type: string
       source_pr:
         description: "Nomor PR sumber yang masih terbuka dan menargetkan main"
         required: true
-        default: "1"
+        default: "197"
         type: string
 
 permissions:
@@ -28,7 +28,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     env:
-      SOURCE_REPO: ncpulsa/ncpulsa-admin-panel
+      SOURCE_REPO: Ro0TN3T/ncpulsa-admin-panel
 
     steps:
       - name: Checkout builder repository
@@ -37,7 +37,7 @@ jobs:
       - name: Checkout requested source ref
         uses: actions/checkout@v4
         with:
-          repository: ncpulsa/ncpulsa-admin-panel
+          repository: Ro0TN3T/ncpulsa-admin-panel
           ref: ${{ inputs.source_ref || '57ab95c6e0d94ebf1ab095d2fd638a799cc7abeb' }}
           token: ${{ secrets.SOURCE_TOKEN }}
           path: source
