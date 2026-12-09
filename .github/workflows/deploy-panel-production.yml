@@ -83,11 +83,12 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           set -euo pipefail
-          MIGRATIONS="$(npx wrangler d1 migrations list ncpulsa-db --remote --config backend/wrangler.toml)"
-          printf '%s\n' "$MIGRATIONS"
-          grep -F '0001_initial.sql' <<< "$MIGRATIONS"
-          grep -F '0002_business_workflows.sql' <<< "$MIGRATIONS"
-          echo "Existing baseline migration records verified; no migration history was fabricated."
+          test -f database/migrations/0001_initial.sql
+          test -f database/migrations/0002_business_workflows.sql
+          test -f database/migrations/0023_google_drive_settings.sql
+          echo "Required baseline and latest migration files exist in the reviewed source."
+          echo "Remote migration status (Wrangler lists unapplied migrations):"
+          npx wrangler d1 migrations list ncpulsa-db --remote --config backend/wrangler.toml
 
       - name: Apply pending production D1 migrations
         working-directory: source
