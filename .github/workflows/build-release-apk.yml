@@ -212,13 +212,11 @@ jobs:
 
       - name: Run approved Android baseline guard
         working-directory: source
-        env:
-          BASE_BRANCH: ${{ env.SOURCE_PR_BASE }}
         run: |
           set -euo pipefail
-          # Compare against the exact approved PR base; do not silently fall back to main.
-          test -n "$BASE_BRANCH" || { echo "::error::Base PR sumber belum diverifikasi"; exit 1; }
-          export GITHUB_BASE_REF="$BASE_BRANCH"
+          # SOURCE_PR_BASE is exported by the verified-PR step through GITHUB_ENV.
+          test -n "${SOURCE_PR_BASE:-}" || { echo "::error::Base PR sumber belum diverifikasi"; exit 1; }
+          export GITHUB_BASE_REF="$SOURCE_PR_BASE"
           python3 scripts/verify-android-baseline.py
 
       - name: Set up JDK 17
