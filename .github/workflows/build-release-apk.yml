@@ -6,12 +6,12 @@ name: NcPulsa Release APK Builder
       source_ref:
         description: "Branch atau commit sumber yang akan dibangun"
         required: true
-        default: "fix/android-wa-only-restore-kyc-v066"
+        default: "fix/identity-fcm-no-cs-v0671"
         type: string
       source_pr:
-        description: "Nomor PR sumber yang masih terbuka dan menargetkan main"
+        description: "Nomor PR sumber terbuka dengan baseline main atau KYC yang disetujui"
         required: true
-        default: "200"
+        default: "204"
         type: string
 
 permissions:
@@ -91,10 +91,13 @@ jobs:
           PR_MERGED="$(printf '%s' "$PR_JSON" | jq -r '.merged')"
           PR_BASE="$(printf '%s' "$PR_JSON" | jq -r '.base.ref')"
           PR_HEAD="$(printf '%s' "$PR_JSON" | jq -r '.head.sha')"
-          test "$PR_STATE" = "open" && test "$PR_MERGED" = "false" && test "$PR_BASE" = "main" || { echo "::error::PR sumber harus tetap terbuka dan menargetkan main untuk build PR-source"; exit 1; }
+          APPROVED_KYC_BASE="fix/android-wa-only-restore-kyc-v066"
+          test "$PR_STATE" = "open" && test "$PR_MERGED" = "false" || { echo "::error::PR sumber harus tetap terbuka dan belum digabung"; exit 1; }
+          [[ "$PR_BASE" == "main" || "$PR_BASE" == "$APPROVED_KYC_BASE" ]] || { echo "::error::Base PR tidak termasuk baseline yang disetujui: $PR_BASE"; exit 1; }
           test "$PR_HEAD" = "$SOURCE_SHA" || { echo "::error::SHA branch sumber tidak sama dengan head SHA PR #$REQUESTED_PR"; exit 1; }
           echo "SOURCE_PR=$REQUESTED_PR" >> "$GITHUB_ENV"
-          echo "PR #$REQUESTED_PR is open, targets main, and exact source SHA verified. This APK is explicitly PR-source, not a main-branch release."
+          echo "SOURCE_PR_BASE=$PR_BASE" >> "$GITHUB_ENV"
+          echo "PR #$REQUESTED_PR is open, unmerged, targets approved base $PR_BASE, and exact source SHA verified. This APK is explicitly PR-source, not a main-branch release."
           echo "All source checks are re-executed in this builder; no check is waived."
       - name: Reject committed secrets and signing material
         env:
@@ -209,12 +212,11 @@ jobs:
 
       - name: Run approved Android baseline guard
         working-directory: source
-        env:
-          BASE_BRANCH: main
         run: |
           set -euo pipefail
-          # GITHUB_* variables are reserved by Actions; the source guard needs an explicit fallback.
-          export GITHUB_BASE_REF="${GITHUB_BASE_REF:-${BASE_BRANCH:-main}}"
+          # SOURCE_PR_BASE is exported by the verified-PR step through GITHUB_ENV.
+          test -n "${SOURCE_PR_BASE:-}" || { echo "::error::Base PR sumber belum diverifikasi"; exit 1; }
+          export GITHUB_BASE_REF="$SOURCE_PR_BASE"
           python3 scripts/verify-android-baseline.py
 
       - name: Set up JDK 17
