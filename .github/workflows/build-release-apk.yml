@@ -6,12 +6,12 @@ name: NcPulsa Release APK Builder
       source_ref:
         description: "Branch atau commit sumber yang akan dibangun"
         required: true
-        default: "fix/android-wa-only-restore-kyc-v066"
+        default: "fix/identity-fcm-no-cs-v0671"
         type: string
       source_pr:
         description: "Nomor PR sumber terbuka dengan baseline main atau KYC yang disetujui"
         required: true
-        default: "200"
+        default: "204"
         type: string
 
 permissions:
