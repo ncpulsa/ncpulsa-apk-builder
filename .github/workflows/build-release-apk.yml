@@ -3,16 +3,27 @@ name: NcPulsa Release APK Builder
 'on':
   workflow_dispatch:
     inputs:
+      source_repo:
+        description: "Repositori sumber panel NcPulsa"
+        required: true
+        default: "ncpulsa/ncpulsa-admin-panel"
+        type: string
       source_ref:
         description: "Branch atau commit sumber yang akan dibangun"
         required: true
-        default: "fix/android-wa-only-restore-kyc-v066"
+        default: "75aeb97ed2ce724c9c88b809c605b38eff6318a5"
         type: string
       source_pr:
         description: "Nomor PR sumber yang masih terbuka dan menargetkan main"
         required: true
-        default: "200"
+        default: "54"
         type: string
+
+  push:
+    branches:
+      - main
+    paths:
+      - .github/workflows/build-release-apk.yml
 
 permissions:
   contents: write
@@ -28,7 +39,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     env:
-      SOURCE_REPO: Ro0TN3T/ncpulsa-admin-panel
+      SOURCE_REPO: ${{ inputs.source_repo || 'ncpulsa/ncpulsa-admin-panel' }}
 
     steps:
       - name: Checkout builder repository
@@ -37,8 +48,8 @@ jobs:
       - name: Checkout requested source ref
         uses: actions/checkout@v4
         with:
-          repository: Ro0TN3T/ncpulsa-admin-panel
-          ref: ${{ inputs.source_ref || 'fix/android-wa-only-restore-kyc-v066' }}
+          repository: ${{ inputs.source_repo || 'ncpulsa/ncpulsa-admin-panel' }}
+          ref: ${{ inputs.source_ref || '75aeb97ed2ce724c9c88b809c605b38eff6318a5' }}
           token: ${{ secrets.SOURCE_TOKEN }}
           path: source
           fetch-depth: 0
@@ -61,8 +72,8 @@ jobs:
           set -euo pipefail
           SOURCE_SHA="$(git rev-parse HEAD)"
           echo "SOURCE_SHA=$SOURCE_SHA" >> "$GITHUB_ENV"
-          echo "SOURCE_REF=${{ inputs.source_ref || 'fix/android-wa-only-restore-kyc-v066' }}" >> "$GITHUB_ENV"
-          echo "Source ref: ${{ inputs.source_ref || 'fix/android-wa-only-restore-kyc-v066' }}"
+          echo "SOURCE_REF=${{ inputs.source_ref || '75aeb97ed2ce724c9c88b809c605b38eff6318a5' }}" >> "$GITHUB_ENV"
+          echo "Source ref: ${{ inputs.source_ref || '75aeb97ed2ce724c9c88b809c605b38eff6318a5' }}"
           echo "Source SHA: $SOURCE_SHA"
 
       - name: Require and inspect mandatory policy documents
@@ -82,7 +93,7 @@ jobs:
       - name: Require the exact open source PR and SHA
         env:
           GH_TOKEN: ${{ secrets.SOURCE_TOKEN }}
-          REQUESTED_PR: ${{ inputs.source_pr || '200' }}
+          REQUESTED_PR: ${{ inputs.source_pr || '54' }}
         run: |
           set -euo pipefail
           [[ "$REQUESTED_PR" =~ ^[0-9]+$ ]] || { echo "::error::Nomor PR tidak valid"; exit 1; }
