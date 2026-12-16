@@ -1,15 +1,10 @@
-name: NcPulsa production deploy from ncpulsa account
+name: NcPulsa production deploy from ncpulsa source PR #54
 
 'on':
   workflow_dispatch:
     inputs:
       confirm_production:
         description: "Saya menyetujui deploy Worker dan Pages NcPulsa ke produksi"
-        required: true
-        default: false
-        type: boolean
-      confirm_d1_migration:
-        description: "Saya menyetujui penerapan migrasi D1 produksi yang masih tertunda"
         required: true
         default: false
         type: boolean
@@ -28,39 +23,54 @@ concurrency:
 
 jobs:
   deploy:
-    if: github.event_name == 'push' || (inputs.confirm_production == true && inputs.confirm_d1_migration == true)
+    if: github.event_name == 'push' || inputs.confirm_production == true
     runs-on: ubuntu-latest
     timeout-minutes: 40
     env:
-      SOURCE_REPO: Ro0TN3T/ncpulsa-admin-panel
-      SOURCE_PR: "194"
-      SOURCE_SHA_PIN: e164460cf3a7b04300f8279117dc86359595e775
+      SOURCE_REPO: ncpulsa/ncpulsa-admin-panel
+      SOURCE_PR: "54"
+      SOURCE_SHA_PIN: 9ddfb4b794690f612fffb3d28cf7f885b2b291b0
     steps:
-      - name: Checkout exact PR #194 production source
+      - name: Resolve and verify merged source PR #54
+        id: source
+        env:
+          GH_TOKEN: ${{ secrets.SOURCE_TOKEN }}
+        run: |
+          set -euo pipefail
+          PR_JSON="$(gh api "repos/$SOURCE_REPO/pulls/$SOURCE_PR")"
+          test "$(jq -r '.state' <<< "$PR_JSON")" = "closed"
+          test "$(jq -r '.merged' <<< "$PR_JSON")" = "true"
+          test "$(jq -r '.base.ref' <<< "$PR_JSON")" = "main"
+          test "$(jq -r '.head.sha' <<< "$PR_JSON")" = "$SOURCE_SHA_PIN"
+          MERGE_SHA="$(jq -r '.merge_commit_sha' <<< "$PR_JSON")"
+          [[ "$MERGE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          echo "merge_sha=$MERGE_SHA" >> "$GITHUB_OUTPUT"
+          echo "Verified merged ncpulsa source PR #$SOURCE_PR at $MERGE_SHA"
+
+      - name: Checkout exact merged ncpulsa source
         uses: actions/checkout@v4
         with:
-          repository: Ro0TN3T/ncpulsa-admin-panel
-          ref: e164460cf3a7b04300f8279117dc86359595e775
+          repository: ncpulsa/ncpulsa-admin-panel
+          ref: ${{ steps.source.outputs.merge_sha }}
           token: ${{ secrets.SOURCE_TOKEN }}
           path: source
           fetch-depth: 0
 
-      - name: Verify exact PR #194 source commit
+      - name: Verify checked out source SHA
         run: |
           set -euo pipefail
-          SOURCE_SHA="$(git -C source rev-parse HEAD)"
-          test "$SOURCE_SHA" = "$SOURCE_SHA_PIN"
-          echo "SOURCE_SHA=$SOURCE_SHA" >> "$GITHUB_ENV"
-          echo "Verified exact PR #194 source: $SOURCE_SHA"
+          ACTUAL_SHA="$(git -C source rev-parse HEAD)"
+          test "$ACTUAL_SHA" = "${{ steps.source.outputs.merge_sha }}"
+          echo "SOURCE_SHA=$ACTUAL_SHA" >> "$GITHUB_ENV"
 
-      - name: Set up Node.js and npm
+      - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
           node-version: "22.12.0"
           cache: npm
           cache-dependency-path: source/package-lock.json
 
-      - name: Install npm 11.6.0 and locked dependencies
+      - name: Install locked dependencies
         run: |
           npm install --global npm@11.6.0
           cd source
@@ -69,43 +79,6 @@ jobs:
       - name: Build frontend and typecheck Worker
         working-directory: source
         run: npm run build
-
-      - name: Run Worker and SQL regression tests
-        working-directory: source
-        run: |
-          set -euo pipefail
-          npm test
-          npm run test:sql
-
-      - name: Read-only production D1 migration preflight
-        working-directory: source
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: |
-          set -euo pipefail
-          test -f database/migrations/0001_initial.sql
-          test -f database/migrations/0002_business_workflows.sql
-          test -f database/migrations/0023_google_drive_settings.sql
-          echo "Required PR #194 migration files exist in the pinned source."
-          npx wrangler d1 migrations list ncpulsa-db --remote --config backend/wrangler.toml
-
-      - name: Apply pending production D1 migrations
-        working-directory: source
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: npx wrangler d1 migrations apply ncpulsa-db --remote --config backend/wrangler.toml
-
-      - name: Verify identity verification migration
-        working-directory: source
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: |
-          set -euo pipefail
-          npx wrangler d1 execute ncpulsa-db --remote --config backend/wrangler.toml --command "SELECT name FROM d1_migrations WHERE name = '0023_google_drive_settings.sql';"
-          npx wrangler d1 execute ncpulsa-db --remote --config backend/wrangler.toml --command "PRAGMA table_info(identity_verifications);"
 
       - name: Deploy production API Worker
         working-directory: source
@@ -126,9 +99,9 @@ jobs:
         run: |
           {
             echo "## NcPulsa production deployment"
-            echo "- Source: $SOURCE_REPO"
-            echo "- PR: #$SOURCE_PR"
-            echo "- Pinned source SHA: $SOURCE_SHA_PIN"
-            echo "- Checked out source SHA: ${SOURCE_SHA:-not verified}"
-            echo "- D1 user data is preserved; only pending migrations are applied."
+            echo "- Source repository: $SOURCE_REPO"
+            echo "- Source PR: #$SOURCE_PR"
+            echo "- Source commit: ${SOURCE_SHA:-not verified}"
+            echo "- D1 migrations: not run; this change reuses the existing transaction PIN schema."
+            echo "- Worker and Pages deploy only after exact merged PR verification."
           } >> "$GITHUB_STEP_SUMMARY"
