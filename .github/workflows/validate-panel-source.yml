@@ -99,111 +99,12 @@ jobs:
               if len(values) != 1:
                   raise SystemExit(f"{label} must appear exactly once; found {len(values)}")
               return values[0]
-          package = one(r'^[ \\t]*applicationId[ \\t]*=[ \\t]*"([^"]+)"[ \\t]*        uses: actions/setup-node@v4
-        with:
-          node-version: "22.12.0"
-          cache: npm
-          cache-dependency-path: source/package-lock.json
-
-      - name: Install locked dependencies
-        working-directory: source
-        run: npm ci --ignore-scripts --no-fund --no-audit
-
-      - name: Build frontend and typecheck Worker
-        working-directory: source
-        run: npm run build
-
-      - name: Run Worker tests
-        working-directory: source
-        run: npm test
-
-      - name: Run SQL workflow regression tests
-        working-directory: source
-        run: npm run test:sql
-
-      - name: Summarize validation
-        if: always()
-        run: |
-          {
-            echo "## NcPulsa panel source validation"
-            echo "- Private source: $SOURCE_REPO"
-            echo "- PR: #${SOURCE_PR:-not verified}"
-            echo "- Exact source SHA: ${SOURCE_SHA:-not verified}"
-            echo "- This workflow runs in the ncpulsa builder repository, not the Ro0TN3T Actions quota."
-            echo "- Production deployment and D1 migration are not performed by this validation workflow."
-          } >> "$GITHUB_STEP_SUMMARY"
-, "applicationId")
-          version_name = one(r'^[ \\t]*versionName[ \\t]*=[ \\t]*"([^"]+)"[ \\t]*        uses: actions/setup-node@v4
-        with:
-          node-version: "22.12.0"
-          cache: npm
-          cache-dependency-path: source/package-lock.json
-
-      - name: Install locked dependencies
-        working-directory: source
-        run: npm ci --ignore-scripts --no-fund --no-audit
-
-      - name: Build frontend and typecheck Worker
-        working-directory: source
-        run: npm run build
-
-      - name: Run Worker tests
-        working-directory: source
-        run: npm test
-
-      - name: Run SQL workflow regression tests
-        working-directory: source
-        run: npm run test:sql
-
-      - name: Summarize validation
-        if: always()
-        run: |
-          {
-            echo "## NcPulsa panel source validation"
-            echo "- Private source: $SOURCE_REPO"
-            echo "- PR: #${SOURCE_PR:-not verified}"
-            echo "- Exact source SHA: ${SOURCE_SHA:-not verified}"
-            echo "- This workflow runs in the ncpulsa builder repository, not the Ro0TN3T Actions quota."
-            echo "- Production deployment and D1 migration are not performed by this validation workflow."
-          } >> "$GITHUB_STEP_SUMMARY"
-, "versionName")
-          version_code = int(one(r'^[ \\t]*versionCode[ \\t]*=[ \\t]*([0-9]+)[ \\t]*        uses: actions/setup-node@v4
-        with:
-          node-version: "22.12.0"
-          cache: npm
-          cache-dependency-path: source/package-lock.json
-
-      - name: Install locked dependencies
-        working-directory: source
-        run: npm ci --ignore-scripts --no-fund --no-audit
-
-      - name: Build frontend and typecheck Worker
-        working-directory: source
-        run: npm run build
-
-      - name: Run Worker tests
-        working-directory: source
-        run: npm test
-
-      - name: Run SQL workflow regression tests
-        working-directory: source
-        run: npm run test:sql
-
-      - name: Summarize validation
-        if: always()
-        run: |
-          {
-            echo "## NcPulsa panel source validation"
-            echo "- Private source: $SOURCE_REPO"
-            echo "- PR: #${SOURCE_PR:-not verified}"
-            echo "- Exact source SHA: ${SOURCE_SHA:-not verified}"
-            echo "- This workflow runs in the ncpulsa builder repository, not the Ro0TN3T Actions quota."
-            echo "- Production deployment and D1 migration are not performed by this validation workflow."
-          } >> "$GITHUB_STEP_SUMMARY"
-, "versionCode"))
+          package = one(r"applicationId\s*=\s*\"([^\"]+)\"", "applicationId")
+          version_name = one(r"versionName\s*=\s*\"([^\"]+)\"", "versionName")
+          version_code = int(one(r"versionCode\s*=\s*([0-9]+)", "versionCode"))
           if package != "id.ncpulsa.member" or package != baseline["package_name"]:
               raise SystemExit(f"Unexpected Android package: {package}")
-          if not re.fullmatch(r"[0-9]+\\.[0-9]+\\.[0-9]+", version_name):
+          if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version_name):
               raise SystemExit(f"Invalid versionName: {version_name}")
           if version_code <= int(baseline["version_code"]):
               raise SystemExit("Android versionCode must exceed the approved baseline")
@@ -213,6 +114,7 @@ jobs:
       - name: Compile Release Kotlin sources only (no APK packaging)
         working-directory: source/android-member
         run: gradle compileReleaseKotlin --no-build-cache --stacktrace
+
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
