@@ -57,6 +57,163 @@ jobs:
           echo "SOURCE_PR=$REQUESTED_PR" >> "$GITHUB_ENV"
           echo "Validated private source PR #$REQUESTED_PR at $SOURCE_SHA"
 
+      - name: Restore approved identity tutorial image assets
+        run: |
+          set -euo pipefail
+          RES_DIR="source/android-member/app/src/main/res/drawable-nodpi"
+          mkdir -p "$RES_DIR"
+          test -s "ktp.webp"
+          test -s "selfi+ktp.webp"
+          cp "ktp.webp" "$RES_DIR/ktp.webp"
+          cp "selfi+ktp.webp" "$RES_DIR/selfi_ktp.webp"
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools build-tools;35.0.0
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Validate Android package and version without building an APK
+        working-directory: source/android-member
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json
+          import re
+          from pathlib import Path
+          gradle = Path("app/build.gradle.kts").read_text(encoding="utf-8")
+          baseline = json.loads(Path("BASELINE.json").read_text(encoding="utf-8"))
+          def one(pattern, label):
+              values = re.findall(pattern, gradle, flags=re.MULTILINE)
+              if len(values) != 1:
+                  raise SystemExit(f"{label} must appear exactly once; found {len(values)}")
+              return values[0]
+          package = one(r'^[ \\t]*applicationId[ \\t]*=[ \\t]*"([^"]+)"[ \\t]*        uses: actions/setup-node@v4
+        with:
+          node-version: "22.12.0"
+          cache: npm
+          cache-dependency-path: source/package-lock.json
+
+      - name: Install locked dependencies
+        working-directory: source
+        run: npm ci --ignore-scripts --no-fund --no-audit
+
+      - name: Build frontend and typecheck Worker
+        working-directory: source
+        run: npm run build
+
+      - name: Run Worker tests
+        working-directory: source
+        run: npm test
+
+      - name: Run SQL workflow regression tests
+        working-directory: source
+        run: npm run test:sql
+
+      - name: Summarize validation
+        if: always()
+        run: |
+          {
+            echo "## NcPulsa panel source validation"
+            echo "- Private source: $SOURCE_REPO"
+            echo "- PR: #${SOURCE_PR:-not verified}"
+            echo "- Exact source SHA: ${SOURCE_SHA:-not verified}"
+            echo "- This workflow runs in the ncpulsa builder repository, not the Ro0TN3T Actions quota."
+            echo "- Production deployment and D1 migration are not performed by this validation workflow."
+          } >> "$GITHUB_STEP_SUMMARY"
+, "applicationId")
+          version_name = one(r'^[ \\t]*versionName[ \\t]*=[ \\t]*"([^"]+)"[ \\t]*        uses: actions/setup-node@v4
+        with:
+          node-version: "22.12.0"
+          cache: npm
+          cache-dependency-path: source/package-lock.json
+
+      - name: Install locked dependencies
+        working-directory: source
+        run: npm ci --ignore-scripts --no-fund --no-audit
+
+      - name: Build frontend and typecheck Worker
+        working-directory: source
+        run: npm run build
+
+      - name: Run Worker tests
+        working-directory: source
+        run: npm test
+
+      - name: Run SQL workflow regression tests
+        working-directory: source
+        run: npm run test:sql
+
+      - name: Summarize validation
+        if: always()
+        run: |
+          {
+            echo "## NcPulsa panel source validation"
+            echo "- Private source: $SOURCE_REPO"
+            echo "- PR: #${SOURCE_PR:-not verified}"
+            echo "- Exact source SHA: ${SOURCE_SHA:-not verified}"
+            echo "- This workflow runs in the ncpulsa builder repository, not the Ro0TN3T Actions quota."
+            echo "- Production deployment and D1 migration are not performed by this validation workflow."
+          } >> "$GITHUB_STEP_SUMMARY"
+, "versionName")
+          version_code = int(one(r'^[ \\t]*versionCode[ \\t]*=[ \\t]*([0-9]+)[ \\t]*        uses: actions/setup-node@v4
+        with:
+          node-version: "22.12.0"
+          cache: npm
+          cache-dependency-path: source/package-lock.json
+
+      - name: Install locked dependencies
+        working-directory: source
+        run: npm ci --ignore-scripts --no-fund --no-audit
+
+      - name: Build frontend and typecheck Worker
+        working-directory: source
+        run: npm run build
+
+      - name: Run Worker tests
+        working-directory: source
+        run: npm test
+
+      - name: Run SQL workflow regression tests
+        working-directory: source
+        run: npm run test:sql
+
+      - name: Summarize validation
+        if: always()
+        run: |
+          {
+            echo "## NcPulsa panel source validation"
+            echo "- Private source: $SOURCE_REPO"
+            echo "- PR: #${SOURCE_PR:-not verified}"
+            echo "- Exact source SHA: ${SOURCE_SHA:-not verified}"
+            echo "- This workflow runs in the ncpulsa builder repository, not the Ro0TN3T Actions quota."
+            echo "- Production deployment and D1 migration are not performed by this validation workflow."
+          } >> "$GITHUB_STEP_SUMMARY"
+, "versionCode"))
+          if package != "id.ncpulsa.member" or package != baseline["package_name"]:
+              raise SystemExit(f"Unexpected Android package: {package}")
+          if not re.fullmatch(r"[0-9]+\\.[0-9]+\\.[0-9]+", version_name):
+              raise SystemExit(f"Invalid versionName: {version_name}")
+          if version_code <= int(baseline["version_code"]):
+              raise SystemExit("Android versionCode must exceed the approved baseline")
+          print(f"Android package/version OK: {package} {version_name} ({version_code})")
+          PY
+
+      - name: Compile Release Kotlin sources only (no APK packaging)
+        working-directory: source/android-member
+        run: gradle compileReleaseKotlin --no-build-cache --stacktrace
+
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
