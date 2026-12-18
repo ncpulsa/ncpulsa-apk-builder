@@ -18,6 +18,14 @@ name: NcPulsa Release APK Builder
         required: true
         default: "90"
         type: string
+      release_stage:
+        description: "Testing hanya membuat APK; final membuat APK dan AAB"
+        required: true
+        default: "testing"
+        type: choice
+        options:
+          - testing
+          - final
 
   push:
     branches:
@@ -278,15 +286,24 @@ jobs:
           test -n "$RELEASE_KEY_ALIAS"
           test -n "$RELEASE_KEY_PASSWORD"
 
-      - name: Build full signed Release APK
+      - name: Build signed Release APK
         working-directory: source/android-member
         env:
           RELEASE_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
           RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
           RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
-        run: gradle clean assembleRelease --no-build-cache --stacktrace
+          RELEASE_STAGE: ${{ inputs.release_stage || 'testing' }}
+        run: |
+          set -euo pipefail
+          gradle clean assembleRelease --no-build-cache --stacktrace
+          if [ "$RELEASE_STAGE" = "final" ]; then
+            gradle bundleRelease --no-build-cache --stacktrace
+          elif [ "$RELEASE_STAGE" != "testing" ]; then
+            echo "::error::release_stage tidak valid"
+            exit 1
+          fi
 
-      - name: Verify APK metadata, signature, certificate, size, and checksum
+      - name: Verify signed APK and Android App Bundle
         working-directory: source/android-member
         env:
           EXPECTED_VERSION_CODE: ${{ steps.app_version.outputs.version_code }}
@@ -297,32 +314,55 @@ jobs:
         run: |
           set -euo pipefail
           APK="app/build/outputs/apk/release/app-release.apk"
+          AAB="app/build/outputs/bundle/release/app-release.aab"
           AAPT="$ANDROID_HOME/build-tools/36.0.0/aapt"
           APKSIGNER="$ANDROID_HOME/build-tools/36.0.0/apksigner"
           test -s "$APK" || { echo "::error::Release APK tidak ditemukan/kosong"; exit 1; }
+          RELEASE_STAGE="${{ inputs.release_stage || 'testing' }}"
+          if [ "$RELEASE_STAGE" = "final" ]; then
+            test -s "$AAB" || { echo "::error::AAB final tidak ditemukan/kosong"; exit 1; }
+          elif [ "$RELEASE_STAGE" != "testing" ]; then
+            echo "::error::release_stage tidak valid"
+            exit 1
+          fi
           "$AAPT" dump badging "$APK" | tee "$RUNNER_TEMP/ncpulsa-apk-badging.txt"
           grep -Fq "package: name='id.ncpulsa.member' versionCode='$EXPECTED_VERSION_CODE' versionName='$EXPECTED_VERSION_NAME'" "$RUNNER_TEMP/ncpulsa-apk-badging.txt"
           "$APKSIGNER" verify --verbose --print-certs "$APK" | tee "$RUNNER_TEMP/ncpulsa-signature.txt"
           ACTUAL_SHA1="$(awk -F': ' '/Signer #1 certificate SHA-1 digest:/ {print tolower($2); exit}' "$RUNNER_TEMP/ncpulsa-signature.txt")"
           ACTUAL_SHA256="$(awk -F': ' '/Signer #1 certificate SHA-256 digest:/ {print tolower($2); exit}' "$RUNNER_TEMP/ncpulsa-signature.txt")"
-          test "$ACTUAL_SHA1" = "$EXPECTED_RELEASE_SHA1" || { echo "::error::Permanent release certificate SHA-1 mismatch"; exit 1; }
-          test "$ACTUAL_SHA256" = "$EXPECTED_RELEASE_SHA256" || { echo "::error::Permanent release certificate SHA-256 mismatch"; exit 1; }
+          test "$ACTUAL_SHA1" = "$EXPECTED_RELEASE_SHA1" || { echo "::error::Permanent APK certificate SHA-1 mismatch"; exit 1; }
+          test "$ACTUAL_SHA256" = "$EXPECTED_RELEASE_SHA256" || { echo "::error::Permanent APK certificate SHA-256 mismatch"; exit 1; }
           mkdir -p ../release
           SHORT_SHA="${SOURCE_SHA:0:12}"
-          OUT="../release/NcPulsa-v${EXPECTED_VERSION_NAME}-${EXPECTED_VERSION_CODE}-${SHORT_SHA}-release.apk"
-          cp "$APK" "$OUT"
-          test -s "$OUT"
-          echo "APK_SIZE_BYTES=$(stat -c '%s' "$OUT")" >> "$GITHUB_ENV"
-          echo "APK_SHA256=$(sha256sum "$OUT" | cut -d' ' -f1)" >> "$GITHUB_ENV"
-          echo "APK_PATH=$OUT" >> "$GITHUB_ENV"
+          APK_OUT="../release/NcPulsa-v${EXPECTED_VERSION_NAME}-${EXPECTED_VERSION_CODE}-${SHORT_SHA}-release.apk"
+          cp "$APK" "$APK_OUT"
+          test -s "$APK_OUT"
+          echo "APK_SIZE_BYTES=$(stat -c '%s' "$APK_OUT")" >> "$GITHUB_ENV"
+          echo "APK_SHA256=$(sha256sum "$APK_OUT" | cut -d' ' -f1)" >> "$GITHUB_ENV"
+          if [ "$RELEASE_STAGE" = "final" ]; then
+            jarsigner -verify -verbose -certs "$AAB" > "$RUNNER_TEMP/ncpulsa-aab-signature.txt"
+            keytool -printcert -jarfile "$AAB" | tee "$RUNNER_TEMP/ncpulsa-aab-certificate.txt"
+            ACTUAL_AAB_CERT_SHA256="$(awk -F': ' '/SHA256:/ {gsub(":","",$2); gsub(/[[:space:]]/,"",$2); print tolower($2); exit}' "$RUNNER_TEMP/ncpulsa-aab-certificate.txt")"
+            test "$ACTUAL_AAB_CERT_SHA256" = "$EXPECTED_RELEASE_SHA256" || { echo "::error::Permanent AAB certificate SHA-256 mismatch"; exit 1; }
+            AAB_OUT="../release/NcPulsa-v${EXPECTED_VERSION_NAME}-${EXPECTED_VERSION_CODE}-${SHORT_SHA}-release.aab"
+            cp "$AAB" "$AAB_OUT"
+            test -s "$AAB_OUT"
+            echo "AAB_SIZE_BYTES=$(stat -c '%s' "$AAB_OUT")" >> "$GITHUB_ENV"
+            echo "AAB_SHA256=$(sha256sum "$AAB_OUT" | cut -d' ' -f1)" >> "$GITHUB_ENV"
+            cat "$RUNNER_TEMP/ncpulsa-aab-certificate.txt"
+            sha256sum "$APK_OUT" "$AAB_OUT"
+          else
+            echo "AAB_SIZE_BYTES=not-built-testing-mode" >> "$GITHUB_ENV"
+            echo "AAB_SHA256=not-built-testing-mode" >> "$GITHUB_ENV"
+            sha256sum "$APK_OUT"
+          fi
           cat "$RUNNER_TEMP/ncpulsa-signature.txt"
-          sha256sum "$OUT"
 
       - name: Upload verified APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: NcPulsa-v${{ steps.app_version.outputs.version_name }}-${{ steps.app_version.outputs.version_code }}-${{ env.SOURCE_SHA }}-release
-          path: source/release/*.apk
+          path: source/release/*
           if-no-files-found: error
           retention-days: 3
 
@@ -335,6 +375,8 @@ jobs:
           set -euo pipefail
           TAG="ncpulsa-v${VERSION_NAME}-${VERSION_CODE}-release"
           APK="source/release/NcPulsa-v${VERSION_NAME}-${VERSION_CODE}-${SOURCE_SHA:0:12}-release.apk"
+          AAB="source/release/NcPulsa-v${VERSION_NAME}-${VERSION_CODE}-${SOURCE_SHA:0:12}-release.aab"
+          RELEASE_STAGE="${{ inputs.release_stage || 'testing' }}"
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo "::error::Tag/rilis $TAG sudah ada. Tidak boleh menimpa rilis lama."
             exit 1
@@ -347,8 +389,19 @@ jobs:
           Version: $VERSION_NAME ($VERSION_CODE)
           Build: signed Release APK
           APK size bytes: $APK_SIZE_BYTES
-          APK SHA-256: $APK_SHA256"
-          gh release create "$TAG" "$APK" --repo "$GITHUB_REPOSITORY" --title "NcPulsa v${VERSION_NAME} (${VERSION_CODE}) Release APK" --notes "$NOTES"
+          APK SHA-256: $APK_SHA256
+          AAB size bytes: $AAB_SIZE_BYTES
+          AAB SHA-256: $AAB_SHA256"
+          if [ "$RELEASE_STAGE" = "final" ]; then
+            NOTES="$NOTES (plus signed Android App Bundle)"
+          fi
+          if [ "$RELEASE_STAGE" = "final" ]; then
+            gh release create "$TAG" "$APK" "$AAB" --repo "$GITHUB_REPOSITORY" --title "NcPulsa v${VERSION_NAME} (${VERSION_CODE}) Final APK + AAB" --notes "$NOTES"
+          else
+            NOTES="$NOTES
+          AAB status: NOT BUILT - testing stage only"
+            gh release create "$TAG" "$APK" --repo "$GITHUB_REPOSITORY" --title "NcPulsa v${VERSION_NAME} (${VERSION_CODE}) Testing APK" --notes "$NOTES"
+          fi
 
       - name: Keep the newest 5 NcPulsa APK releases and clean old artifacts
         env:
@@ -397,5 +450,7 @@ jobs:
             echo "- Version code: ${{ steps.app_version.outputs.version_code }}"
             echo "- APK size bytes: ${APK_SIZE_BYTES:-not built}"
             echo "- APK SHA-256: ${APK_SHA256:-not built}"
+            echo "- AAB size bytes: ${AAB_SIZE_BYTES:-not built}"
+            echo "- AAB SHA-256: ${AAB_SHA256:-not built}"
             echo "- Artifact/release is created only after all gates pass."
           } >> "$GITHUB_STEP_SUMMARY"
