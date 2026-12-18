@@ -394,8 +394,6 @@ jobs:
           AAB SHA-256: $AAB_SHA256"
           if [ "$RELEASE_STAGE" = "final" ]; then
             NOTES="$NOTES (plus signed Android App Bundle)"
-          else
-            NOTES="$NOTES\nAAB status: NOT BUILT - testing stage only"
           fi
           if [ "$RELEASE_STAGE" = "final" ]; then
             gh release create "$TAG" "$APK" "$AAB" --repo "$GITHUB_REPOSITORY" --title "NcPulsa v${VERSION_NAME} (${VERSION_CODE}) Final APK + AAB" --notes "$NOTES"
