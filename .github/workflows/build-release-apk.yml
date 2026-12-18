@@ -387,11 +387,16 @@ jobs:
           Source PR: #$SOURCE_PR
           Package: id.ncpulsa.member
           Version: $VERSION_NAME ($VERSION_CODE)
-          Build: signed Release APK + Android App Bundle
+          Build: signed Release APK
           APK size bytes: $APK_SIZE_BYTES
           APK SHA-256: $APK_SHA256
           AAB size bytes: $AAB_SIZE_BYTES
           AAB SHA-256: $AAB_SHA256"
+          if [ "$RELEASE_STAGE" = "final" ]; then
+            NOTES="$NOTES (plus signed Android App Bundle)"
+          else
+            NOTES="$NOTES\nAAB status: NOT BUILT - testing stage only"
+          fi
           if [ "$RELEASE_STAGE" = "final" ]; then
             gh release create "$TAG" "$APK" "$AAB" --repo "$GITHUB_REPOSITORY" --title "NcPulsa v${VERSION_NAME} (${VERSION_CODE}) Final APK + AAB" --notes "$NOTES"
           else
