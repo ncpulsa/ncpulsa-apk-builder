@@ -11,12 +11,12 @@ name: NcPulsa Release APK Builder
       source_ref:
         description: "Branch atau commit sumber yang akan dibangun"
         required: true
-        default: "7a9d0c9e0e7ce61f90a8d21bb9a29330fa06c44c"
+        default: "9f4c3776b9468707fd92c02aadaf7c4dd00d88f5"
         type: string
       source_pr:
         description: "Nomor PR sumber yang sudah merged ke main"
         required: true
-        default: "116"
+        default: "118"
         type: string
 
   push:
