@@ -11,12 +11,12 @@ name: NcPulsa Release APK Builder
       source_ref:
         description: "Branch atau commit sumber yang akan dibangun"
         required: true
-        default: "48a8d855fd498f5712b23fd359428c9b0c4b2b7b"
+        default: "60176a7950da7ad43d66275881c9f26c37e9f358"
         type: string
       source_pr:
         description: "Nomor PR sumber yang sudah merged ke main"
         required: true
-        default: "166"
+        default: "188"
         type: string
 
   push:
@@ -49,7 +49,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: ${{ inputs.source_repo || 'ncpulsa/ncpulsa-admin-panel' }}
-          ref: ${{ inputs.source_ref || '48a8d855fd498f5712b23fd359428c9b0c4b2b7b' }}
+          ref: ${{ inputs.source_ref || '60176a7950da7ad43d66275881c9f26c37e9f358' }}
           token: ${{ secrets.SOURCE_TOKEN }}
           path: source
           fetch-depth: 0
@@ -72,8 +72,8 @@ jobs:
           set -euo pipefail
           SOURCE_SHA="$(git rev-parse HEAD)"
           echo "SOURCE_SHA=$SOURCE_SHA" >> "$GITHUB_ENV"
-          echo "SOURCE_REF=${{ inputs.source_ref || '48a8d855fd498f5712b23fd359428c9b0c4b2b7b' }}" >> "$GITHUB_ENV"
-          echo "Source ref: ${{ inputs.source_ref || '48a8d855fd498f5712b23fd359428c9b0c4b2b7b' }}"
+          echo "SOURCE_REF=${{ inputs.source_ref || '60176a7950da7ad43d66275881c9f26c37e9f358' }}" >> "$GITHUB_ENV"
+          echo "Source ref: ${{ inputs.source_ref || '60176a7950da7ad43d66275881c9f26c37e9f358' }}"
           echo "Source SHA: $SOURCE_SHA"
 
       - name: Require and inspect mandatory policy documents
@@ -93,7 +93,7 @@ jobs:
       - name: Require the exact open source PR and SHA
         env:
           GH_TOKEN: ${{ secrets.SOURCE_TOKEN }}
-          REQUESTED_PR: ${{ inputs.source_pr || '168' }}
+          REQUESTED_PR: ${{ inputs.source_pr || '188' }}
         run: |
           set -euo pipefail
           [[ "$REQUESTED_PR" =~ ^[0-9]+$ ]] || { echo "::error::Nomor PR tidak valid"; exit 1; }
@@ -349,40 +349,6 @@ jobs:
           APK size bytes: $APK_SIZE_BYTES
           APK SHA-256: $APK_SHA256"
           gh release create "$TAG" "$APK" --repo "$GITHUB_REPOSITORY" --title "NcPulsa v${VERSION_NAME} (${VERSION_CODE}) Release APK" --notes "$NOTES"
-
-      - name: Keep the newest 5 NcPulsa APK releases and clean old artifacts
-        env:
-          GH_TOKEN: ${{ github.token }}
-          VERSION_NAME: ${{ steps.app_version.outputs.version_name }}
-          VERSION_CODE: ${{ steps.app_version.outputs.version_code }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          echo "Keeping the 5 newest NcPulsa APK releases."
-
-          OLD_RELEASES="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
-            --jq '.[] | select(.tag_name | startswith("ncpulsa-v")) | [.id, .tag_name, .created_at] | @tsv' \
-            | sort -k3,3r | tail -n +6)"
-          if [ -n "$OLD_RELEASES" ]; then
-            while IFS=$'\t' read -r RELEASE_ID TAG_NAME CREATED_AT; do
-              [ -n "$RELEASE_ID" ] || continue
-              echo "Deleting NcPulsa APK release older than the newest five: $TAG_NAME ($RELEASE_ID)"
-              gh api --method DELETE "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID"
-              gh api --method DELETE "repos/$GITHUB_REPOSITORY/git/refs/tags/$TAG_NAME" || true
-            done <<< "$OLD_RELEASES"
-          fi
-
-          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" \
-            --jq '.artifacts[] | select(.expired == false) | [.id, .name] | @tsv' |
-          while IFS=$'\t' read -r ARTIFACT_ID ARTIFACT_NAME; do
-            [ -n "$ARTIFACT_ID" ] || continue
-            if [[ "$ARTIFACT_NAME" == NcPulsa-v* ]] && [[ ! "$ARTIFACT_NAME" == "NcPulsa-v${VERSION_NAME}-${VERSION_CODE}-"*-release ]]; then
-              echo "Deleting superseded NcPulsa workflow artifact: $ARTIFACT_NAME ($ARTIFACT_ID)"
-              gh api --method DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID"
-            fi
-          done
-
-          echo "The newest five APK releases are retained; temporary APK artifacts expire after 3 days."
 
       - name: Build and policy summary
         if: always()
