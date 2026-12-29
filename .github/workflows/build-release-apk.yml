@@ -20,6 +20,12 @@ name: NcPulsa Release APK Builder
         type: string
 
 
+  push:
+    branches:
+      - main
+    paths:
+      - .github/workflows/build-release-apk.yml
+
 permissions:
   contents: write
   actions: write
