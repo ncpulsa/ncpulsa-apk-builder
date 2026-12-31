@@ -1,0 +1,94 @@
+name: Refresh Official Source Lockfile
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_repo:
+        description: "Official NcPulsa source repository"
+        required: true
+        default: "Ro0TN3T/ncpulsa-admin-panel"
+        type: string
+      source_branch:
+        description: "Dependency-fix branch on the official source repository"
+        required: true
+        default: "fix/security-wrangler-audit"
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: refresh-official-source-lockfile
+  cancel-in-progress: false
+
+jobs:
+  refresh-and-verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout builder repository
+        uses: actions/checkout@v4
+
+      - name: Checkout official source branch
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ inputs.source_repo }}
+          ref: ${{ inputs.source_branch }}
+          token: ${{ secrets.SOURCE_TOKEN }}
+          path: source
+          fetch-depth: 0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: source/package-lock.json
+
+      - name: Regenerate lockfile from the exact official source branch
+        working-directory: source
+        run: npm install --package-lock-only --ignore-scripts --no-fund --no-audit
+
+      - name: Install locked dependencies
+        working-directory: source
+        run: npm ci --ignore-scripts --no-fund
+
+      - name: Require a clean dependency audit
+        working-directory: source
+        run: |
+          set -euo pipefail
+          npm audit --json > npm-audit-report.json || true
+          node <<'NODE'
+          const fs = require('node:fs');
+          const report = JSON.parse(fs.readFileSync('npm-audit-report.json', 'utf8'));
+          const counts = report.metadata?.vulnerabilities;
+          if (!counts) throw new Error('npm audit did not return vulnerability metadata');
+          console.log(JSON.stringify(counts, null, 2));
+          if (Object.values(counts).some(value => value > 0)) {
+            console.error('Dependency audit is not clean; lockfile will not be pushed.');
+            process.exit(1);
+          }
+          NODE
+
+      - name: Run backend typecheck and tests
+        working-directory: source
+        run: |
+          set -euo pipefail
+          npm run typecheck --workspace backend
+          npm run test --workspace backend
+
+      - name: Push verified lockfile to official PR branch
+        working-directory: source
+        env:
+          SOURCE_BRANCH: ${{ inputs.source_branch }}
+        run: |
+          set -euo pipefail
+          if git diff --quiet -- package-lock.json; then
+            echo "Lockfile already current; no push required."
+            exit 0
+          fi
+          git config user.name "ncpulsa-dependency-bot"
+          git config user.email "ptncpulsadigital@gmail.com"
+          git add package-lock.json
+          git commit -m "chore(deps): refresh verified dependency lockfile"
+          git push origin "HEAD:refs/heads/$SOURCE_BRANCH"
